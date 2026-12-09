@@ -1,0 +1,826 @@
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { loadCatalog, saveUserManifest, type CatalogSource } from './catalog.js';
+import { loadConfig, saveConfig, type VibeKeyConfig } from './config.js';
+import { ArchiveError, extractZip, looksLikeZip } from './extract.js';
+import { globToRegExp, hasGlob, matchAsset } from './glob.js';
+import { GithubClient, type GhRelease } from './github.js';
+import {
+  assertManifest,
+  isExternalReference,
+  type GithubReleaseManifest,
+  type GithubRepoManifest,
+  type LocalAppManifest,
+  type PackageManifest,
+} from './manifest.js';
+import { dirSize, ensureRoot, isInside, resolveInside, type RootPaths } from './paths.js';
+import { git, gitAvailable, runCommand } from './proc.js';
+import {
+  loadUpdateCache,
+  readInstalled,
+  saveUpdateCache,
+  writeInstalled,
+  type InstalledInfo,
+  type UpdateCache,
+  type UpdateInfo,
+} from './state.js';
+
+export interface Progress {
+  phase: 'resolve' | 'download' | 'verify' | 'extract' | 'setup' | 'swap' | 'done';
+  message?: string;
+  received?: number;
+  total?: number;
+}
+export type ProgressFn = (p: Progress) => void;
+
+export interface EngineOptions {
+  root: string;
+  github?: GithubClient;
+  env?: NodeJS.ProcessEnv;
+  /** Base for git clone URLs; override in tests with a local folder. */
+  gitBase?: string;
+  /** Pause between rename retries (ms); tests lower it. */
+  renameRetryMs?: number;
+}
+
+export interface AppView {
+  manifest: PackageManifest;
+  installed: InstalledInfo | null;
+  update: UpdateInfo | null;
+  pinned: boolean;
+  hasRollback: boolean;
+  inCatalog: boolean;
+  appDir: string | null;
+}
+
+export interface OperationResult {
+  id: string;
+  action: 'install' | 'update' | 'rollback' | 'remove' | 'noop';
+  version?: string;
+  previousVersion?: string;
+  warnings: string[];
+  message: string;
+}
+
+interface Resolved {
+  version: string;
+  release?: GhRelease;
+  assetName?: string;
+  assetUrl?: string;
+  assetSize?: number;
+  assetDigest?: string;
+  tag?: string;
+  branch?: string;
+  commit?: string;
+  archiveUrl?: string;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const rand = () => randomBytes(4).toString('hex');
+const UPDATES_FILE = 'updates.json';
+
+export class Engine {
+  readonly paths: RootPaths;
+  config: VibeKeyConfig;
+  readonly github: GithubClient;
+  private catalogCache: ReturnType<typeof loadCatalog>;
+  private updates: UpdateCache;
+  private locks = new Map<string, Promise<unknown>>();
+  private readonly gitBase: string;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly renameRetryMs: number;
+
+  constructor(opts: EngineOptions) {
+    this.env = opts.env ?? process.env;
+    this.paths = ensureRoot(opts.root);
+    this.config = loadConfig(this.paths);
+    this.github =
+      opts.github ??
+      new GithubClient({
+        cacheFile: path.join(this.paths.cache, 'github-etags.json'),
+        env: this.env,
+        noGhFallback: !this.config.useGhToken,
+      });
+    this.gitBase = opts.gitBase ?? this.env.VIBEKEY_GIT_BASE ?? 'https://github.com/';
+    this.renameRetryMs = opts.renameRetryMs ?? 250;
+    this.catalogCache = loadCatalog(this.paths, this.config);
+    this.updates = loadUpdateCache(path.join(this.paths.state, UPDATES_FILE));
+    this.cleanStaging();
+  }
+
+  // ───────────────────────── catalog & state ─────────────────────────
+
+  reload(): void {
+    this.config = loadConfig(this.paths);
+    this.catalogCache = loadCatalog(this.paths, this.config);
+    this.updates = loadUpdateCache(path.join(this.paths.state, UPDATES_FILE));
+  }
+
+  get catalogSources(): CatalogSource[] {
+    return this.catalogCache.sources;
+  }
+  get catalogErrors(): string[] {
+    return this.catalogCache.errors;
+  }
+  get lastCheckedAt(): string | undefined {
+    return this.updates.checkedAt;
+  }
+
+  appDir(id: string): string {
+    return path.join(this.paths.apps, id);
+  }
+
+  private installedIds(): string[] {
+    try {
+      return fs
+        .readdirSync(this.paths.apps, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
+        .map((d) => d.name);
+    } catch {
+      return [];
+    }
+  }
+
+  getInstalled(id: string): InstalledInfo | null {
+    return readInstalled(this.appDir(id));
+  }
+
+  findManifest(id: string): PackageManifest | undefined {
+    return this.catalogCache.entries.find((m) => m.id === id) ?? this.getInstalled(id)?.manifest;
+  }
+
+  requireManifest(id: string): PackageManifest {
+    const m = this.findManifest(id);
+    if (!m) throw new Error(`Unknown package "${id}". Run \`vibekey list\` to see available packages.`);
+    return m;
+  }
+
+  listApps(): AppView[] {
+    const views = new Map<string, AppView>();
+    const mk = (m: PackageManifest, inCatalog: boolean): AppView => {
+      const installed = this.getInstalled(m.id);
+      return {
+        manifest: m,
+        installed,
+        update: this.updates.results[m.id] ?? null,
+        pinned: this.config.pinned.includes(m.id),
+        hasRollback: this.hasRollback(m.id),
+        inCatalog,
+        appDir: installed ? this.resolveAppRoot(installed) : null,
+      };
+    };
+    for (const m of this.catalogCache.entries) views.set(m.id, mk(m, true));
+    for (const id of this.installedIds()) {
+      if (views.has(id)) continue;
+      const info = this.getInstalled(id);
+      if (info) views.set(id, mk(info.manifest, false));
+    }
+    return [...views.values()].sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
+  }
+
+  /** Directory the app actually runs from (the wrapped folder for reference-mode local apps). */
+  resolveAppRoot(info: InstalledInfo): string {
+    if (info.method === 'reference' && info.reference) return path.resolve(this.paths.root, info.reference);
+    return this.appDir(info.id);
+  }
+
+  hasRollback(id: string): boolean {
+    const info = this.getInstalled(id);
+    if (info?.method === 'git') return !!info.previousCommit;
+    return fs.existsSync(path.join(this.paths.rollback, id, '.vibekey.json'));
+  }
+
+  setPinned(id: string, pinned: boolean): void {
+    this.requireManifest(id);
+    const set = new Set(this.config.pinned);
+    if (pinned) set.add(id);
+    else set.delete(id);
+    this.config = { ...this.config, pinned: [...set] };
+    saveConfig(this.paths, this.config);
+  }
+
+  setCatalogEnabled(name: string, enabled: boolean): void {
+    if (!this.catalogCache.sources.some((s) => s.name === name && !s.user)) throw new Error(`Unknown catalog "${name}"`);
+    this.config = { ...this.config, catalogs: { ...this.config.catalogs, [name]: enabled } };
+    saveConfig(this.paths, this.config);
+    this.catalogCache = loadCatalog(this.paths, this.config);
+  }
+
+  /** Save a (validated) manifest into Catalog/user so it shows up in the catalog. */
+  addManifest(input: unknown): PackageManifest {
+    const m = assertManifest(input);
+    saveUserManifest(this.paths, m);
+    this.catalogCache = loadCatalog(this.paths, this.config);
+    return m;
+  }
+
+  // ───────────────────────── locking & fs helpers ─────────────────────────
+
+  private async withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.locks.get(id) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    const tail = run.catch(() => undefined);
+    this.locks.set(id, tail);
+    try {
+      return await run;
+    } finally {
+      if (this.locks.get(id) === tail) this.locks.delete(id);
+    }
+  }
+
+  /** Remove abandoned scratch space. Only stale entries: a concurrent CLI/UI process may be mid-install. */
+  private cleanStaging(): void {
+    try {
+      for (const name of fs.readdirSync(this.paths.staging)) {
+        const p = path.join(this.paths.staging, name);
+        if (Date.now() - fs.statSync(p).mtimeMs > 60 * 60_000) this.rmrf(p);
+      }
+    } catch {
+      /* no staging dir yet, or best effort */
+    }
+  }
+
+  private async renameRetry(from: string, to: string): Promise<void> {
+    let last: unknown;
+    for (let i = 0; i < 6; i++) {
+      try {
+        fs.renameSync(from, to);
+        return;
+      } catch (e) {
+        last = e;
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') break;
+        await sleep(this.renameRetryMs);
+      }
+    }
+    throw new Error(`Could not move ${path.basename(from)} → ${path.basename(to)} (is the app still running?): ${(last as Error).message}`);
+  }
+
+  private rmrf(p: string): void {
+    fs.rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+
+  /**
+   * Atomically put `stage` in place as Apps/<id>, keeping the previous version in Apps/.rollback/<id>.
+   * If anything fails mid-swap, the previous version is restored.
+   */
+  private async swapIn(id: string, stage: string): Promise<void> {
+    const appDir = this.appDir(id);
+    const rb = path.join(this.paths.rollback, id);
+    fs.mkdirSync(this.paths.rollback, { recursive: true });
+    if (!fs.existsSync(appDir)) {
+      await this.renameRetry(stage, appDir);
+      return;
+    }
+    const aside = path.join(this.paths.rollback, `${id}.old-${rand()}`);
+    const hadRollback = fs.existsSync(rb);
+    if (hadRollback) await this.renameRetry(rb, aside);
+    try {
+      await this.renameRetry(appDir, rb);
+    } catch (e) {
+      if (hadRollback) await this.renameRetry(aside, rb).catch(() => undefined);
+      throw e;
+    }
+    try {
+      await this.renameRetry(stage, appDir);
+    } catch (e) {
+      await this.renameRetry(rb, appDir); // restore the working version
+      if (hadRollback) await this.renameRetry(aside, rb).catch(() => undefined);
+      throw e;
+    }
+    if (hadRollback) this.rmrf(aside);
+  }
+
+  private copyPersisted(id: string, stage: string, manifest: PackageManifest): void {
+    const old = this.appDir(id);
+    for (const rel of manifest.persist ?? []) {
+      const src = resolveInside(old, rel, 'persist');
+      if (!fs.existsSync(src)) continue;
+      const dst = resolveInside(stage, rel, 'persist');
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.cpSync(src, dst, { recursive: true, force: true });
+    }
+  }
+
+  baseEnv(id: string): NodeJS.ProcessEnv {
+    return {
+      ...process.env,
+      VIBEKEY_ROOT: this.paths.root,
+      VIBEKEY_APP_DIR: this.appDir(id),
+      VIBEKEY_DATA_DIR: path.join(this.paths.data, id),
+    };
+  }
+
+  // ───────────────────────── update resolution ─────────────────────────
+
+  private async resolve(m: PackageManifest): Promise<Resolved> {
+    switch (m.type) {
+      case 'github-release': {
+        const rel = await this.github.getLatestRelease(m.repo, m.prerelease === true);
+        if (!rel) throw new Error(`${m.repo} has no published releases`);
+        const match = matchAsset(rel.assets, m.asset.pattern, m.asset.exclude);
+        if (!match.asset) throw new Error(match.error ?? 'asset not found');
+        return {
+          version: rel.tag_name,
+          tag: rel.tag_name,
+          release: rel,
+          assetName: match.asset.name,
+          assetUrl: match.asset.browser_download_url,
+          assetSize: match.asset.size,
+          ...(match.asset.digest ? { assetDigest: match.asset.digest } : {}),
+        };
+      }
+      case 'github-repo': {
+        if (m.track !== 'branch') {
+          const rel = await this.github.getLatestRelease(m.repo);
+          if (rel) {
+            return {
+              version: rel.tag_name,
+              tag: rel.tag_name,
+              release: rel,
+              archiveUrl: `${this.github.apiBase}/repos/${m.repo}/zipball/${encodeURIComponent(rel.tag_name)}`,
+            };
+          }
+          if (m.track === 'release') throw new Error(`${m.repo} has no published releases (track: release)`);
+        }
+        const branch = m.ref ?? (await this.github.getRepo(m.repo)).default_branch;
+        const commit = await this.github.getCommitSha(m.repo, branch);
+        return { version: `${branch}@${commit.slice(0, 7)}`, branch, commit, archiveUrl: `${this.github.apiBase}/repos/${m.repo}/zipball/${commit}` };
+      }
+      case 'local-app':
+        return { version: 'local' };
+    }
+  }
+
+  async checkOne(m: PackageManifest): Promise<UpdateInfo> {
+    const installed = this.getInstalled(m.id);
+    const base = { id: m.id, checkedAt: new Date().toISOString(), ...(installed ? { installed: installed.version } : {}) };
+    if (m.type === 'local-app') {
+      return { ...base, available: false, resolved: true, latest: installed?.version ?? 'local', note: 'local app — nothing to fetch' };
+    }
+    try {
+      const r = await this.resolve(m);
+      let available = false;
+      if (installed) {
+        // Branch-tracked repos compare by full commit; everything else by version label.
+        available = r.commit && installed.source?.commit ? installed.source.commit !== r.commit : installed.version !== r.version;
+      }
+      return { ...base, latest: r.version, available, resolved: true, ...(r.assetName ? { assetName: r.assetName } : {}) };
+    } catch (e) {
+      return { ...base, available: false, resolved: false, error: (e as Error).message };
+    }
+  }
+
+  /** Read-only: check installed apps (default) or every catalog entry. Results are cached for UI badges. */
+  async checkUpdates(opts: { ids?: string[]; catalog?: boolean } = {}): Promise<UpdateInfo[]> {
+    let targets: PackageManifest[];
+    if (opts.ids?.length) targets = opts.ids.map((id) => this.requireManifest(id));
+    else if (opts.catalog) targets = this.catalogCache.entries;
+    else targets = this.installedIds().map((id) => this.getInstalled(id)?.manifest).filter((m): m is PackageManifest => !!m);
+    const results: UpdateInfo[] = new Array(targets.length);
+    let next = 0;
+    const worker = async () => {
+      for (let i = next++; i < targets.length; i = next++) results[i] = await this.checkOne(targets[i]!);
+    };
+    await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker));
+    for (const r of results) this.updates.results[r.id] = r;
+    this.updates.checkedAt = new Date().toISOString();
+    saveUpdateCache(path.join(this.paths.state, UPDATES_FILE), this.updates);
+    return results;
+  }
+
+  private clearUpdateResult(id: string): void {
+    if (this.updates.results[id]) {
+      delete this.updates.results[id];
+      saveUpdateCache(path.join(this.paths.state, UPDATES_FILE), this.updates);
+    }
+  }
+
+  // ───────────────────────── install / update ─────────────────────────
+
+  install(id: string, onProgress?: ProgressFn): Promise<OperationResult> {
+    return this.withLock(id, async () => {
+      const m = this.requireManifest(id);
+      if (this.getInstalled(id)) return this.doUpdate(m, onProgress, true);
+      return this.doInstall(m, onProgress, 'install');
+    });
+  }
+
+  update(id: string, onProgress?: ProgressFn): Promise<OperationResult> {
+    return this.withLock(id, async () => {
+      const m = this.requireManifest(id);
+      if (!this.getInstalled(id)) throw new Error(`"${id}" is not installed. Use \`vibekey install ${id}\`.`);
+      return this.doUpdate(m, onProgress, false);
+    });
+  }
+
+  async updateAll(onProgress?: (id: string, p: Progress) => void): Promise<OperationResult[]> {
+    const checks = await this.checkUpdates();
+    const out: OperationResult[] = [];
+    for (const c of checks) {
+      if (!c.available) continue;
+      try {
+        out.push(await this.update(c.id, (p) => onProgress?.(c.id, p)));
+      } catch (e) {
+        out.push({ id: c.id, action: 'update', warnings: [], message: `FAILED: ${(e as Error).message}` });
+      }
+    }
+    return out;
+  }
+
+  private async doUpdate(m: PackageManifest, onProgress: ProgressFn | undefined, fromInstall: boolean): Promise<OperationResult> {
+    const installed = this.getInstalled(m.id)!;
+    if (m.type === 'github-repo' && installed.method === 'git') return this.gitPullUpdate(m, installed, onProgress);
+    if (m.type === 'local-app' && installed.method === 'reference') {
+      return { id: m.id, action: 'noop', version: installed.version, warnings: [], message: 'Referenced local apps always run the live folder; nothing to update.' };
+    }
+    if (m.type !== 'local-app') {
+      const r = await this.checkOne(m);
+      if (!r.resolved) throw new Error(r.error ?? 'could not resolve latest version');
+      if (!r.available) {
+        const msg = fromInstall ? `${m.name} is already installed and up to date (${installed.version}).` : `${m.name} is up to date (${installed.version}).`;
+        return { id: m.id, action: 'noop', version: installed.version, warnings: [], message: msg };
+      }
+    }
+    return this.doInstall(m, onProgress, 'update');
+  }
+
+  private async doInstall(m: PackageManifest, onProgress: ProgressFn | undefined, action: 'install' | 'update'): Promise<OperationResult> {
+    const progress = onProgress ?? (() => undefined);
+    const previous = this.getInstalled(m.id);
+    const stage = path.join(this.paths.staging, `${m.id}-${rand()}`);
+    const dl = `${stage}.download`;
+    fs.mkdirSync(stage, { recursive: true });
+    try {
+      const warnings: string[] = [];
+      let info: InstalledInfo;
+      switch (m.type) {
+        case 'github-release':
+          info = await this.buildRelease(m, stage, dl, progress, warnings);
+          break;
+        case 'github-repo':
+          info = await this.buildRepo(m, stage, dl, progress, warnings);
+          break;
+        case 'local-app':
+          info = await this.buildLocal(m, stage, progress);
+          break;
+      }
+      this.copyPersisted(m.id, stage, m);
+      this.checkLaunchTarget(m, stage, warnings);
+      info = {
+        ...info,
+        warnings,
+        ...(previous ? { installedAt: previous.installedAt, updatedAt: new Date().toISOString(), previousVersion: previous.version } : {}),
+      };
+      writeInstalled(stage, info);
+      progress({ phase: 'swap', message: 'Swapping into place' });
+      await this.swapIn(m.id, stage);
+      fs.mkdirSync(path.join(this.paths.data, m.id), { recursive: true });
+      this.clearUpdateResult(m.id);
+      progress({ phase: 'done' });
+      return {
+        id: m.id,
+        action,
+        version: info.version,
+        ...(previous ? { previousVersion: previous.version } : {}),
+        warnings,
+        message: previous ? `Updated ${m.name}: ${previous.version} → ${info.version}` : `Installed ${m.name} ${info.version}`,
+      };
+    } finally {
+      this.rmrf(stage);
+      this.rmrf(dl);
+    }
+  }
+
+  private checkLaunchTarget(m: PackageManifest, stage: string, warnings: string[]): void {
+    const l = m.launch;
+    if (!l || (l.kind !== 'exe' && l.kind !== 'static')) return;
+    if (m.type === 'local-app' && m.mode !== 'copy') return;
+    if (!findByGlob(stage, l.path)) warnings.push(`Launch target "${l.path}" was not found in the package — check the manifest's launch.path.`);
+  }
+
+  private async buildRelease(m: GithubReleaseManifest, stage: string, dl: string, progress: ProgressFn, warnings: string[]): Promise<InstalledInfo> {
+    progress({ phase: 'resolve', message: `Resolving ${m.repo}` });
+    const r = await this.resolve(m);
+    progress({ phase: 'download', message: r.assetName });
+    const got = await this.github.download(r.assetUrl!, dl, {
+      onProgress: (received, total) => progress({ phase: 'download', received, total: total ?? r.assetSize }),
+    });
+    progress({ phase: 'verify' });
+    if (r.assetSize && got.size !== r.assetSize) throw new Error(`Size mismatch for ${r.assetName}: expected ${r.assetSize} bytes, got ${got.size}`);
+    const expected = m.sha256 ?? (r.assetDigest?.startsWith('sha256:') ? r.assetDigest.slice(7) : undefined);
+    if (expected) {
+      if (expected.toLowerCase() !== got.sha256) throw new Error(`SHA-256 mismatch for ${r.assetName}: expected ${expected}, got ${got.sha256}`);
+    } else warnings.push('No SHA-256 published for this asset; only size was verified.');
+    progress({ phase: 'extract' });
+    if (/\.zip$/i.test(r.assetName!) || looksLikeZip(dl)) {
+      try {
+        await extractZip(dl, stage, { stripTopLevel: m.stripTopLevel !== false });
+      } catch (e) {
+        if (e instanceof ArchiveError) throw new Error(`Refusing to install ${r.assetName}: ${e.message}`);
+        throw e;
+      }
+    } else if (/\.(7z|rar|tar|tgz|gz|msi|msix|appx)$/i.test(r.assetName!)) {
+      throw new Error(`Unsupported asset type "${r.assetName}" — VibeKey installs .zip archives and single .exe files.`);
+    } else {
+      const target = resolveInside(stage, m.asset.saveAs ?? r.assetName!, 'asset.saveAs');
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(dl, target);
+    }
+    return {
+      id: m.id,
+      type: m.type,
+      version: r.version,
+      installedAt: new Date().toISOString(),
+      method: 'release',
+      manifest: m,
+      source: { repo: m.repo, ...(r.tag ? { tag: r.tag } : {}), ...(r.assetName ? { assetName: r.assetName } : {}), sha256: got.sha256, size: got.size },
+    };
+  }
+
+  private async buildRepo(m: GithubRepoManifest, stage: string, dl: string, progress: ProgressFn, warnings: string[]): Promise<InstalledInfo> {
+    progress({ phase: 'resolve', message: `Resolving ${m.repo}` });
+    const r = await this.resolve(m);
+    const useGit = r.tag === undefined && m.method !== 'zipball' && (m.method === 'git' || (await gitAvailable()));
+    let commit = r.commit;
+    if (useGit) {
+      progress({ phase: 'download', message: `git clone ${m.repo}` });
+      await git(['clone', '--branch', r.branch!, `${this.gitBase}${m.repo}`, stage]);
+      commit = await git(['rev-parse', 'HEAD'], stage);
+    } else {
+      progress({ phase: 'download', message: `${m.repo} archive` });
+      await this.github.download(r.archiveUrl!, dl, { onProgress: (received, total) => progress({ phase: 'download', received, total }) });
+      progress({ phase: 'extract' });
+      try {
+        await extractZip(dl, stage, { stripTopLevel: true });
+      } catch (e) {
+        if (e instanceof ArchiveError) throw new Error(`Refusing to install ${m.repo}: ${e.message}`);
+        throw e;
+      }
+    }
+    await this.runSetup(m, stage, progress);
+    if (m.setup?.length) warnings.push(`Ran setup: ${m.setup.map((s) => [s.command, ...(s.args ?? [])].join(' ')).join(' && ')}`);
+    return {
+      id: m.id,
+      type: m.type,
+      version: r.version,
+      installedAt: new Date().toISOString(),
+      method: useGit ? 'git' : 'zipball',
+      manifest: m,
+      source: { repo: m.repo, ...(r.tag ? { tag: r.tag } : {}), ...(r.branch ? { branch: r.branch } : {}), ...(commit ? { commit } : {}) },
+    };
+  }
+
+  private async runSetup(m: GithubRepoManifest, cwd: string, progress: ProgressFn): Promise<void> {
+    for (const step of m.setup ?? []) {
+      progress({ phase: 'setup', message: [step.command, ...(step.args ?? [])].join(' ') });
+      await runCommand(step.command, step.args ?? [], { cwd, env: this.baseEnv(m.id) });
+    }
+  }
+
+  private async gitPullUpdate(m: GithubRepoManifest, installed: InstalledInfo, progress: ProgressFn = () => undefined): Promise<OperationResult> {
+    const dir = this.appDir(m.id);
+    const branch = installed.source?.branch ?? m.ref;
+    if (!branch) throw new Error('git install has no recorded branch');
+    progress({ phase: 'resolve', message: `Checking ${m.repo}@${branch}` });
+    const r = await this.resolve({ ...m, track: 'branch', ref: branch });
+    if (r.commit && r.commit === installed.source?.commit) {
+      return { id: m.id, action: 'noop', version: installed.version, warnings: [], message: `${m.name} is up to date (${installed.version}).` };
+    }
+    const before = await git(['rev-parse', 'HEAD'], dir);
+    try {
+      progress({ phase: 'download', message: 'git pull --ff-only' });
+      await git(['pull', '--ff-only', 'origin', branch], dir);
+      await this.runSetup(m, dir, progress);
+    } catch (e) {
+      await git(['reset', '--hard', before], dir).catch(() => undefined); // restore the working tree
+      throw new Error(`Update failed and was rolled back to ${before.slice(0, 7)}: ${(e as Error).message}`);
+    }
+    const after = await git(['rev-parse', 'HEAD'], dir);
+    const info: InstalledInfo = {
+      ...installed,
+      version: `${branch}@${after.slice(0, 7)}`,
+      updatedAt: new Date().toISOString(),
+      previousVersion: installed.version,
+      previousCommit: before,
+      source: { ...installed.source, commit: after },
+    };
+    writeInstalled(dir, info);
+    this.clearUpdateResult(m.id);
+    progress({ phase: 'done' });
+    return { id: m.id, action: 'update', version: info.version, previousVersion: installed.version, warnings: [], message: `Updated ${m.name}: ${installed.version} → ${info.version}` };
+  }
+
+  private async buildLocal(m: LocalAppManifest, stage: string, progress: ProgressFn): Promise<InstalledInfo> {
+    const base = { id: m.id, type: m.type, installedAt: new Date().toISOString(), manifest: m } as const;
+    if ('url' in m.source) return { ...base, version: 'url', method: 'url' };
+    const src = path.resolve(this.paths.root, m.source.path);
+    if (!fs.existsSync(src) || !fs.statSync(src).isDirectory()) {
+      throw new Error(`Local app folder not found: ${m.source.path} (relative to ${this.paths.root})`);
+    }
+    if (m.mode === 'copy') {
+      if (isInside(src, this.paths.root)) throw new Error('Refusing to copy a folder that contains the VibeKey root');
+      progress({ phase: 'extract', message: `Copying ${m.source.path}` });
+      fs.cpSync(src, stage, {
+        recursive: true,
+        filter: (s) => path.basename(s) !== 'node_modules' && path.basename(s) !== '.vibekey.json',
+      });
+      return { ...base, version: 'local-copy', method: 'copy' };
+    }
+    return { ...base, version: 'local', method: 'reference', reference: m.source.path };
+  }
+
+  // ───────────────────────── rollback / remove ─────────────────────────
+
+  rollback(id: string): Promise<OperationResult> {
+    return this.withLock(id, async () => {
+      const installed = this.getInstalled(id);
+      if (!installed) throw new Error(`"${id}" is not installed.`);
+      const m = installed.manifest;
+      if (installed.method === 'git') {
+        if (!installed.previousCommit) throw new Error(`No previous version to roll back to for "${id}".`);
+        const dir = this.appDir(id);
+        const current = await git(['rev-parse', 'HEAD'], dir);
+        await git(['reset', '--hard', installed.previousCommit], dir);
+        const branch = installed.source?.branch ?? 'HEAD';
+        const info: InstalledInfo = {
+          ...installed,
+          version: `${branch}@${installed.previousCommit.slice(0, 7)}`,
+          previousVersion: installed.version,
+          previousCommit: current,
+          updatedAt: new Date().toISOString(),
+          source: { ...installed.source, commit: installed.previousCommit },
+        };
+        writeInstalled(dir, info);
+        this.clearUpdateResult(id);
+        return { id, action: 'rollback', version: info.version, previousVersion: installed.version, warnings: [], message: `Rolled ${m.name} back to ${info.version}` };
+      }
+      const rb = path.join(this.paths.rollback, id);
+      if (!fs.existsSync(path.join(rb, '.vibekey.json'))) throw new Error(`No previous version to roll back to for "${id}".`);
+      const appDir = this.appDir(id);
+      const aside = path.join(this.paths.rollback, `${id}.cur-${rand()}`);
+      fs.mkdirSync(this.paths.rollback, { recursive: true });
+      await this.renameRetry(appDir, aside);
+      try {
+        await this.renameRetry(rb, appDir);
+      } catch (e) {
+        await this.renameRetry(aside, appDir);
+        throw e;
+      }
+      await this.renameRetry(aside, rb); // the version we left becomes the new rollback point (reversible)
+      this.clearUpdateResult(id);
+      const restored = this.getInstalled(id);
+      return {
+        id,
+        action: 'rollback',
+        ...(restored ? { version: restored.version } : {}),
+        previousVersion: installed.version,
+        warnings: [],
+        message: `Rolled ${m.name} back to ${restored?.version ?? 'previous version'}`,
+      };
+    });
+  }
+
+  remove(id: string, opts: { purgeData?: boolean } = {}): Promise<OperationResult> {
+    return this.withLock(id, async () => {
+      const installed = this.getInstalled(id);
+      if (!installed) throw new Error(`"${id}" is not installed.`);
+      this.rmrf(this.appDir(id));
+      this.rmrf(path.join(this.paths.rollback, id));
+      if (opts.purgeData) this.rmrf(path.join(this.paths.data, id));
+      this.clearUpdateResult(id);
+      return {
+        id,
+        action: 'remove',
+        warnings: [],
+        message: `Removed ${installed.manifest.name}${opts.purgeData ? ' and its data' : ` (your data in Data/${id}/ was kept)`}`,
+      };
+    });
+  }
+
+  // ───────────────────────── health & export ─────────────────────────
+
+  health() {
+    const installedViews = this.listApps().filter((a) => a.installed);
+    const apps = dirSize(this.paths.apps);
+    const data = dirSize(this.paths.data);
+    const rollback = dirSize(this.paths.rollback);
+    const external = installedViews.filter((a) => isExternalReference(a.installed!.manifest)).map((a) => a.manifest.id);
+    const escaping = installedViews.filter((a) => a.installed!.method !== 'reference' && a.appDir && !isInside(this.paths.root, a.appDir)).map((a) => a.manifest.id);
+    const checks = [
+      { id: 'root', ok: true, label: 'Self-contained root', detail: this.paths.root },
+      {
+        id: 'inside',
+        ok: escaping.length === 0,
+        label: 'Every install lives inside the root',
+        detail: escaping.length ? `Outside: ${escaping.join(', ')}` : `${installedViews.length} installed app(s), all under Apps/`,
+      },
+      {
+        id: 'external',
+        ok: external.length === 0,
+        label: 'No external folder references',
+        detail: external.length ? `References outside the root won't travel with it: ${external.join(', ')}` : 'Nothing points outside the root',
+      },
+      { id: 'registry', ok: true, label: 'No registry or system-folder writes by VibeKey', detail: 'State lives in config.json, Apps/, Data/ and Catalog/ only' },
+      {
+        id: 'token',
+        ok: true,
+        label: 'GitHub token never stored',
+        detail: 'Read from GITHUB_TOKEN / gh at runtime and sent only to api.github.com; never written to disk',
+      },
+    ];
+    return {
+      root: this.paths.root,
+      platform: process.platform,
+      node: process.version,
+      installedCount: installedViews.length,
+      bytes: { apps, data, rollback, total: apps + data + dirSize(this.paths.catalog) },
+      portable: checks.every((c) => c.ok),
+      checks,
+      rate: this.github.rate,
+      catalogErrors: this.catalogCache.errors,
+    };
+  }
+
+  exportProfile() {
+    const installed = this.listApps()
+      .filter((a) => a.installed)
+      .map((a) => ({ id: a.manifest.id, version: a.installed!.version, type: a.installed!.type }));
+    const userManifests: unknown[] = [];
+    try {
+      for (const f of fs.readdirSync(this.paths.userCatalog).filter((n) => n.endsWith('.json'))) {
+        userManifests.push(JSON.parse(fs.readFileSync(path.join(this.paths.userCatalog, f), 'utf8')));
+      }
+    } catch {
+      /* none */
+    }
+    return {
+      format: 'vibekey-profile' as const,
+      version: 1 as const,
+      exportedAt: new Date().toISOString(),
+      config: { pinned: this.config.pinned, catalogs: this.config.catalogs },
+      installed,
+      userManifests,
+    };
+  }
+
+  async importProfile(profile: unknown, opts: { install?: boolean; onProgress?: (id: string, p: Progress) => void } = {}) {
+    const p = profile as Partial<ReturnType<Engine['exportProfile']>> | null;
+    if (!p || p.format !== 'vibekey-profile' || p.version !== 1) throw new Error('Not a VibeKey profile (format "vibekey-profile" v1)');
+    const added: string[] = [];
+    const rejected: string[] = [];
+    for (const raw of p.userManifests ?? []) {
+      try {
+        added.push(this.addManifest(raw).id);
+      } catch (e) {
+        rejected.push((e as Error).message);
+      }
+    }
+    const pins = Array.isArray(p.config?.pinned) ? p.config.pinned.filter((x): x is string => typeof x === 'string') : [];
+    this.config = {
+      ...this.config,
+      pinned: [...new Set([...this.config.pinned, ...pins])],
+      catalogs: { ...this.config.catalogs, ...(p.config?.catalogs ?? {}) },
+    };
+    saveConfig(this.paths, this.config);
+    this.catalogCache = loadCatalog(this.paths, this.config);
+    const missing = (p.installed ?? []).map((i) => i.id).filter((id) => !this.getInstalled(id) && this.findManifest(id));
+    const installedNow: string[] = [];
+    if (opts.install) {
+      for (const id of missing) {
+        await this.install(id, (pr) => opts.onProgress?.(id, pr));
+        installedNow.push(id);
+      }
+    }
+    return { manifestsAdded: added, rejected, missing, installed: installedNow };
+  }
+}
+
+/** Find a file under `dir` matching a (possibly `**`) glob relative path. Returns the absolute path. */
+export function findByGlob(dir: string, pattern: string): string | null {
+  if (!hasGlob(pattern)) {
+    const p = resolveInside(dir, pattern, 'launch.path');
+    return fs.existsSync(p) ? p : null;
+  }
+  const re = globToRegExp(pattern);
+  const walk = (d: string, rel: string): string | null => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(d, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of entries) {
+      if (e.isFile() && re.test(rel ? `${rel}/${e.name}` : e.name)) return path.join(d, e.name);
+    }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name === '.git' || e.name === 'node_modules') continue;
+      const hit = walk(path.join(d, e.name), rel ? `${rel}/${e.name}` : e.name);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(dir, '');
+}

@@ -1,0 +1,459 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { launchApp } from '../src/core/launch.js';
+import type { Spawner } from '../src/core/proc.js';
+import { cleanupTmp, makeEngine, makeRoot, releaseManifest, tmpDir } from './helpers/env.js';
+import { MockGithub } from './helpers/mockgithub.js';
+import { makeZip } from './helpers/zip.js';
+
+const mock = new MockGithub();
+beforeAll(async () => {
+  await mock.start();
+});
+afterAll(() => mock.stop());
+beforeEach(() => {
+  mock.repos.clear();
+  mock.log.length = 0;
+  mock.failDownloads = false;
+  mock.rateLimited = false;
+});
+afterEach(cleanupTmp);
+
+const toolZip = (version: string, extra: { name: string; data: string }[] = []) =>
+  makeZip([
+    { name: `tool-${version}/` },
+    { name: `tool-${version}/tool.exe`, data: `EXE-${version}` },
+    { name: `tool-${version}/README.md`, data: `readme ${version}` },
+    ...extra.map((e) => ({ name: `tool-${version}/${e.name}`, data: e.data })),
+  ]);
+
+function publish(tag: string, extra: { name: string; data: string }[] = []) {
+  const repo = mock.repos.get('acme/tool') ?? mock.add({ full_name: 'acme/tool', description: 'x', license: 'MIT', releases: [] });
+  const version = tag.replace(/^v/, '');
+  repo.releases = [{ tag, assets: [{ name: `tool-${version}-win-x64.zip`, data: toolZip(version, extra) }, { name: `tool-${version}-linux.tar.gz`, data: Buffer.from('nope') }] }, ...(repo.releases ?? [])];
+  return repo;
+}
+
+const read = (...p: string[]) => fs.readFileSync(path.join(...p), 'utf8');
+
+describe('github-release install', () => {
+  it('downloads, verifies SHA-256 + size, extracts into Apps/<id>, strips the top folder, records state', async () => {
+    publish('v1.0.0');
+    const root = makeRoot([releaseManifest()]);
+    const engine = makeEngine(root, mock);
+    const phases: string[] = [];
+    const r = await engine.install('tool', (p) => phases.push(p.phase));
+    expect(r).toMatchObject({ action: 'install', version: 'v1.0.0', warnings: [] });
+    expect(read(root, 'Apps', 'tool', 'tool.exe')).toBe('EXE-1.0.0');
+    expect(fs.existsSync(path.join(root, 'Apps', 'tool', 'tool-1.0.0'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'Data', 'tool'))).toBe(true);
+    expect(phases).toEqual(expect.arrayContaining(['resolve', 'download', 'verify', 'extract', 'swap', 'done']));
+    const info = engine.getInstalled('tool')!;
+    expect(info).toMatchObject({ version: 'v1.0.0', method: 'release', source: { repo: 'acme/tool', tag: 'v1.0.0', assetName: 'tool-1.0.0-win-x64.zip' } });
+    expect(info.source?.sha256).toMatch(/^[a-f0-9]{64}$/);
+    // staging is cleaned up
+    expect(fs.readdirSync(path.join(root, 'Apps', '.staging'))).toEqual([]);
+  });
+
+  it('installs single-binary assets under asset.saveAs', async () => {
+    mock.add({ full_name: 'acme/tool', releases: [{ tag: 'v2', assets: [{ name: 'tool-windows-amd64.exe', data: Buffer.from('MZ-binary') }] }] });
+    const root = makeRoot([releaseManifest({ asset: { pattern: 'tool-windows-amd64.exe', saveAs: 'tool.exe' } })]);
+    const engine = makeEngine(root, mock);
+    await engine.install('tool');
+    expect(read(root, 'Apps', 'tool', 'tool.exe')).toBe('MZ-binary');
+  });
+
+  it('refuses a download whose SHA-256 does not match the published digest', async () => {
+    mock.add({ full_name: 'acme/tool', releases: [{ tag: 'v1', assets: [{ name: 'tool-1-win-x64.zip', data: toolZip('1'), digest: `sha256:${'0'.repeat(64)}` }] }] });
+    const root = makeRoot([releaseManifest()]);
+    const engine = makeEngine(root, mock);
+    await expect(engine.install('tool')).rejects.toThrow(/SHA-256 mismatch/);
+    expect(engine.getInstalled('tool')).toBeNull();
+    expect(fs.existsSync(path.join(root, 'Apps', 'tool'))).toBe(false);
+  });
+
+  it('refuses a truncated download (size mismatch)', async () => {
+    const data = toolZip('1');
+    mock.add({ full_name: 'acme/tool', releases: [{ tag: 'v1', assets: [{ name: 'tool-1-win-x64.zip', data, size: data.length + 10, digest: false }] }] });
+    const engine = makeEngine(makeRoot([releaseManifest()]), mock);
+    await expect(engine.install('tool')).rejects.toThrow(/Size mismatch/);
+  });
+
+  it('honours a manifest-pinned sha256 and warns when none is published', async () => {
+    const data = toolZip('1');
+    mock.add({ full_name: 'acme/tool', releases: [{ tag: 'v1', assets: [{ name: 'tool-1-win-x64.zip', data, digest: false }] }] });
+    const e1 = makeEngine(makeRoot([releaseManifest({ sha256: 'f'.repeat(64) })]), mock);
+    await expect(e1.install('tool')).rejects.toThrow(/SHA-256 mismatch/);
+    const e2 = makeEngine(makeRoot([releaseManifest()]), mock);
+    const r = await e2.install('tool');
+    expect(r.warnings.join(' ')).toMatch(/No SHA-256 published/);
+  });
+
+  it('rejects a Zip Slip release asset and leaves nothing behind', async () => {
+    const evil = makeZip([{ name: 'tool.exe', data: 'x' }, { name: '../../pwned.txt', data: 'pwn' }]);
+    mock.add({ full_name: 'acme/tool', releases: [{ tag: 'v1', assets: [{ name: 'tool-1-win-x64.zip', data: evil }] }] });
+    const root = makeRoot([releaseManifest()]);
+    const engine = makeEngine(root, mock);
+    await expect(engine.install('tool')).rejects.toThrow(/Refusing to install/);
+    expect(fs.existsSync(path.join(root, 'Apps', 'tool'))).toBe(false);
+    expect(fs.existsSync(path.join(root, '..', 'pwned.txt'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'pwned.txt'))).toBe(false);
+  });
+
+  it('fails clearly on ambiguous or missing asset matches', async () => {
+    mock.add({ full_name: 'acme/tool', releases: [{ tag: 'v1', assets: [{ name: 'tool-1-win-x64.zip', data: toolZip('1') }, { name: 'tool-1-win-x64-extra.zip', data: toolZip('1') }] }] });
+    const root = makeRoot([releaseManifest({ asset: { pattern: 'tool-*.zip' } }), releaseManifest({ id: 'other', asset: { pattern: 'nothing-*.zip' } })]);
+    const engine = makeEngine(root, mock);
+    await expect(engine.install('tool')).rejects.toThrow(/ambiguous/);
+    await expect(engine.install('other')).rejects.toThrow(/no release asset matches/);
+  });
+
+  it('rejects unsupported archive types with a helpful message', async () => {
+    mock.add({ full_name: 'acme/tool', releases: [{ tag: 'v1', assets: [{ name: 'tool-1-win-x64.7z', data: Buffer.from('7z') }] }] });
+    const engine = makeEngine(makeRoot([releaseManifest({ asset: { pattern: '*.7z' } })]), mock);
+    await expect(engine.install('tool')).rejects.toThrow(/Unsupported asset type/);
+  });
+
+  it('warns when the launch target is missing from the package', async () => {
+    publish('v1.0.0');
+    const engine = makeEngine(makeRoot([releaseManifest({ launch: { kind: 'exe', path: 'missing.exe' } })]), mock);
+    const r = await engine.install('tool');
+    expect(r.warnings.join(' ')).toMatch(/Launch target "missing.exe" was not found/);
+  });
+
+  it('unknown packages are a clear error', async () => {
+    const engine = makeEngine(makeRoot([]), mock);
+    await expect(engine.install('nope')).rejects.toThrow(/Unknown package "nope"/);
+  });
+});
+
+describe('update detection, atomic swap and rollback', () => {
+  it('check-updates reports available updates and caches them for the UI', async () => {
+    publish('v1.0.0');
+    const root = makeRoot([releaseManifest()]);
+    const engine = makeEngine(root, mock);
+    await engine.install('tool');
+    expect((await engine.checkUpdates())[0]).toMatchObject({ id: 'tool', installed: 'v1.0.0', latest: 'v1.0.0', available: false, resolved: true });
+    publish('v1.1.0');
+    const [r] = await engine.checkUpdates();
+    expect(r).toMatchObject({ latest: 'v1.1.0', available: true, assetName: 'tool-1.1.0-win-x64.zip' });
+    expect(engine.listApps().find((a) => a.manifest.id === 'tool')?.update?.available).toBe(true);
+    // a fresh engine (new process) sees the persisted check result
+    expect(makeEngine(root, mock).listApps()[0]?.update?.latest).toBe('v1.1.0');
+  });
+
+  it('check-updates is cheap on repeat: ETag 304s do not count as fresh responses', async () => {
+    publish('v1.0.0');
+    const engine = makeEngine(makeRoot([releaseManifest()]), mock);
+    await engine.install('tool');
+    await engine.checkUpdates();
+    const before = engine.github.stats.notModified;
+    await engine.checkUpdates();
+    expect(engine.github.stats.notModified).toBeGreaterThan(before);
+  });
+
+  it('update swaps atomically, keeps the old version in .rollback, and preserves Data/<id> and persisted paths', async () => {
+    publish('v1.0.0', [{ name: 'UserData/settings.json', data: 'default' }]);
+    const root = makeRoot([releaseManifest({ persist: ['UserData'] })]);
+    const engine = makeEngine(root, mock);
+    await engine.install('tool');
+    fs.writeFileSync(path.join(root, 'Data', 'tool', 'notes.txt'), 'my precious data');
+    fs.writeFileSync(path.join(root, 'Apps', 'tool', 'UserData', 'settings.json'), 'user edited');
+    publish('v1.1.0', [{ name: 'UserData/settings.json', data: 'default' }]);
+
+    const r = await engine.update('tool');
+    expect(r).toMatchObject({ action: 'update', version: 'v1.1.0', previousVersion: 'v1.0.0' });
+    expect(read(root, 'Apps', 'tool', 'tool.exe')).toBe('EXE-1.1.0');
+    expect(read(root, 'Data', 'tool', 'notes.txt')).toBe('my precious data');
+    expect(read(root, 'Apps', 'tool', 'UserData', 'settings.json')).toBe('user edited');
+    expect(read(root, 'Apps', '.rollback', 'tool', 'tool.exe')).toBe('EXE-1.0.0');
+    expect(engine.hasRollback('tool')).toBe(true);
+    expect(engine.getInstalled('tool')?.previousVersion).toBe('v1.0.0');
+  });
+
+  it('update is a no-op when already current', async () => {
+    publish('v1.0.0');
+    const engine = makeEngine(makeRoot([releaseManifest()]), mock);
+    await engine.install('tool');
+    expect((await engine.update('tool')).action).toBe('noop');
+    expect((await engine.install('tool')).action).toBe('noop');
+  });
+
+  it('a failed update (download error) leaves the installed version untouched', async () => {
+    publish('v1.0.0');
+    const root = makeRoot([releaseManifest()]);
+    const engine = makeEngine(root, mock);
+    await engine.install('tool');
+    publish('v1.1.0');
+    mock.failDownloads = true;
+    await expect(engine.update('tool')).rejects.toThrow();
+    expect(read(root, 'Apps', 'tool', 'tool.exe')).toBe('EXE-1.0.0');
+    expect(engine.getInstalled('tool')?.version).toBe('v1.0.0');
+    expect(fs.readdirSync(path.join(root, 'Apps', '.staging'))).toEqual([]);
+    expect(engine.hasRollback('tool')).toBe(false);
+  });
+
+  it('a corrupt update archive is rejected without disturbing the working install', async () => {
+    publish('v1.0.0');
+    const root = makeRoot([releaseManifest()]);
+    const engine = makeEngine(root, mock);
+    await engine.install('tool');
+    mock.repos.get('acme/tool')!.releases!.unshift({ tag: 'v1.1.0', assets: [{ name: 'tool-1.1.0-win-x64.zip', data: makeZip([{ name: '../evil.exe', data: 'x' }]) }] });
+    await expect(engine.update('tool')).rejects.toThrow(/Refusing/);
+    expect(engine.getInstalled('tool')?.version).toBe('v1.0.0');
+    expect(read(root, 'Apps', 'tool', 'tool.exe')).toBe('EXE-1.0.0');
+  });
+
+  it('a mid-swap failure (new version cannot be moved into place) restores the previous version', async () => {
+    publish('v1.0.0');
+    const root = makeRoot([releaseManifest()]);
+    const engine = makeEngine(root, mock);
+    await engine.install('tool');
+    publish('v1.1.0');
+    const appDir = path.join(root, 'Apps', 'tool');
+    const real = fs.renameSync.bind(fs);
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      // Let the old version move to .rollback, then fail the staging -> Apps/<id> rename (e.g. AV lock).
+      if (String(to) === appDir && String(from).includes('.staging')) throw Object.assign(new Error('EPERM: locked'), { code: 'EPERM' });
+      return real(from, to);
+    });
+    try {
+      await expect(engine.update('tool')).rejects.toThrow(/Could not move/);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(read(root, 'Apps', 'tool', 'tool.exe')).toBe('EXE-1.0.0');
+    expect(engine.getInstalled('tool')?.version).toBe('v1.0.0');
+    expect(engine.hasRollback('tool')).toBe(false);
+    expect(fs.readdirSync(path.join(root, 'Apps', '.rollback'))).toEqual([]);
+  });
+
+  it('rollback restores the previous version and is itself reversible', async () => {
+    publish('v1.0.0');
+    const root = makeRoot([releaseManifest()]);
+    const engine = makeEngine(root, mock);
+    await engine.install('tool');
+    publish('v1.1.0');
+    await engine.update('tool');
+    const back = await engine.rollback('tool');
+    expect(back).toMatchObject({ action: 'rollback', version: 'v1.0.0', previousVersion: 'v1.1.0' });
+    expect(read(root, 'Apps', 'tool', 'tool.exe')).toBe('EXE-1.0.0');
+    expect((await engine.checkUpdates())[0]?.available).toBe(true); // 1.1.0 is available again
+    const fwd = await engine.rollback('tool');
+    expect(fwd.version).toBe('v1.1.0');
+    expect(read(root, 'Apps', 'tool', 'tool.exe')).toBe('EXE-1.1.0');
+  });
+
+  it('rollback without history is a clear error', async () => {
+    publish('v1.0.0');
+    const engine = makeEngine(makeRoot([releaseManifest()]), mock);
+    await engine.install('tool');
+    await expect(engine.rollback('tool')).rejects.toThrow(/No previous version/);
+    await expect(engine.rollback('ghost')).rejects.toThrow(/not installed/);
+  });
+
+  it('keeps only one rollback generation', async () => {
+    publish('v1.0.0');
+    const root = makeRoot([releaseManifest()]);
+    const engine = makeEngine(root, mock);
+    await engine.install('tool');
+    publish('v1.1.0');
+    await engine.update('tool');
+    publish('v1.2.0');
+    await engine.update('tool');
+    expect(read(root, 'Apps', '.rollback', 'tool', 'tool.exe')).toBe('EXE-1.1.0');
+    expect(fs.readdirSync(path.join(root, 'Apps', '.rollback'))).toEqual(['tool']);
+  });
+
+  it('update --all updates every outdated app and reports failures per app', async () => {
+    publish('v1.0.0');
+    mock.add({ full_name: 'acme/other', releases: [{ tag: 'v1', assets: [{ name: 'other-1-win.zip', data: makeZip([{ name: 'other.exe', data: 'o1' }]) }] }] });
+    const other = { id: 'other', repo: 'acme/other', asset: { pattern: 'other-*-win.zip' }, launch: { kind: 'exe', path: 'other.exe' } };
+    const root = makeRoot([releaseManifest(), releaseManifest(other)]);
+    const engine = makeEngine(root, mock);
+    await engine.install('tool');
+    await engine.install('other');
+    publish('v1.1.0');
+    mock.repos.get('acme/other')!.releases!.unshift({ tag: 'v2', assets: [{ name: 'other-2-win.zip', data: makeZip([{ name: 'other.exe', data: 'o2' }]), digest: `sha256:${'1'.repeat(64)}` }] });
+    const results = await engine.updateAll();
+    expect(results.find((r) => r.id === 'tool')).toMatchObject({ action: 'update', version: 'v1.1.0' });
+    expect(results.find((r) => r.id === 'other')?.message).toMatch(/^FAILED: .*SHA-256/);
+    expect(engine.getInstalled('other')?.version).toBe('v1');
+  });
+
+  it('remove keeps user data unless purged', async () => {
+    publish('v1.0.0');
+    const root = makeRoot([releaseManifest()]);
+    const engine = makeEngine(root, mock);
+    await engine.install('tool');
+    publish('v1.1.0');
+    await engine.update('tool');
+    fs.writeFileSync(path.join(root, 'Data', 'tool', 'keep.txt'), 'x');
+    await engine.remove('tool');
+    expect(fs.existsSync(path.join(root, 'Apps', 'tool'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'Apps', '.rollback', 'tool'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'Data', 'tool', 'keep.txt'))).toBe(true);
+    await engine.install('tool');
+    await engine.remove('tool', { purgeData: true });
+    expect(fs.existsSync(path.join(root, 'Data', 'tool'))).toBe(false);
+  });
+
+  it('serializes concurrent operations on the same package', async () => {
+    publish('v1.0.0');
+    const engine = makeEngine(makeRoot([releaseManifest()]), mock);
+    const [a, b] = await Promise.all([engine.install('tool'), engine.install('tool')]);
+    expect([a.action, b.action].sort()).toEqual(['install', 'noop']);
+  });
+});
+
+describe('local-app packages', () => {
+  it('copy mode brings the project inside Apps/ (portable); reference mode runs the live folder', async () => {
+    const root = makeRoot([]);
+    const proj = path.join(root, 'proj');
+    fs.mkdirSync(path.join(proj, 'dist'), { recursive: true });
+    fs.mkdirSync(path.join(proj, 'node_modules', 'x'), { recursive: true });
+    fs.writeFileSync(path.join(proj, 'dist', 'index.html'), '<h1>hi</h1>');
+    fs.writeFileSync(path.join(proj, 'node_modules', 'x', 'big.js'), 'skip me');
+    const base = { name: 'P', description: 'd', category: 'Creative & Retro', type: 'local-app' };
+    fs.writeFileSync(
+      path.join(root, 'Catalog', 'test.json'),
+      JSON.stringify({ entries: [{ ...base, id: 'copyapp', mode: 'copy', source: { path: 'proj/dist' }, launch: { kind: 'static', path: 'index.html' } }, { ...base, id: 'refapp', mode: 'reference', source: { path: 'proj' }, launch: { kind: 'exe', path: 'run.cmd' } }] }),
+    );
+    const engine = makeEngine(root, mock);
+    await engine.install('copyapp');
+    expect(read(root, 'Apps', 'copyapp', 'index.html')).toBe('<h1>hi</h1>');
+    await engine.install('refapp');
+    expect(engine.getInstalled('refapp')?.reference).toBe('proj');
+    expect(fs.existsSync(path.join(root, 'Apps', 'refapp', 'index.html'))).toBe(false);
+    expect(engine.health().portable).toBe(true);
+    // update for a copy re-copies, picking up changes, with rollback
+    fs.writeFileSync(path.join(proj, 'dist', 'index.html'), '<h1>v2</h1>');
+    await engine.update('copyapp');
+    expect(read(root, 'Apps', 'copyapp', 'index.html')).toBe('<h1>v2</h1>');
+    expect(read(root, 'Apps', '.rollback', 'copyapp', 'index.html')).toBe('<h1>hi</h1>');
+    expect((await engine.update('refapp')).action).toBe('noop');
+  });
+
+  it('flags references outside the root in Portable Health', async () => {
+    const root = makeRoot([]);
+    const sibling = path.join(path.dirname(root), `${path.basename(root)}-sibling`);
+    fs.mkdirSync(sibling);
+    try {
+      fs.writeFileSync(path.join(root, 'Catalog', 'test.json'), JSON.stringify({ entries: [{ id: 'ext', name: 'Ext', description: 'd', category: 'AI & Dev', type: 'local-app', mode: 'reference', source: { path: `../${path.basename(sibling)}` }, launch: { kind: 'exe', path: 'x.exe' } }] }));
+      const engine = makeEngine(root, mock);
+      await engine.install('ext');
+      const h = engine.health();
+      expect(h.portable).toBe(false);
+      expect(h.checks.find((c) => c.id === 'external')).toMatchObject({ ok: false });
+    } finally {
+      fs.rmSync(sibling, { recursive: true, force: true });
+    }
+  });
+
+  it('reports a missing source folder clearly and URL apps need no files', async () => {
+    const root = makeRoot([]);
+    fs.writeFileSync(
+      path.join(root, 'Catalog', 'test.json'),
+      JSON.stringify({ entries: [{ id: 'gone', name: 'Gone', description: 'd', category: 'AI & Dev', type: 'local-app', mode: 'copy', source: { path: 'nope' }, launch: { kind: 'static', path: 'index.html' } }, { id: 'site', name: 'Site', description: 'd', category: 'AI & Dev', type: 'local-app', source: { url: 'http://127.0.0.1:3000/' } }] }),
+    );
+    const engine = makeEngine(root, mock);
+    await expect(engine.install('gone')).rejects.toThrow(/folder not found/);
+    await engine.install('site');
+    const plan = await launchApp(engine, 'site', { dryRun: true });
+    expect(plan).toMatchObject({ kind: 'url', url: 'http://127.0.0.1:3000/' });
+  });
+});
+
+describe('launch', () => {
+  it('resolves exe globs inside the app folder and starts them with the portable environment', async () => {
+    publish('v1.0.0');
+    const root = makeRoot([releaseManifest({ launch: { kind: 'exe', path: '**/tool.exe', args: ['--hello'] } })]);
+    const engine = makeEngine(root, mock);
+    await engine.install('tool');
+    const calls: { file: string; args: string[]; env?: NodeJS.ProcessEnv; cwd?: string }[] = [];
+    const spawner: Spawner = (file, args, o) => {
+      calls.push({ file, args, env: o.env, cwd: o.cwd });
+      return undefined;
+    };
+    const plan = await launchApp(engine, 'tool', { spawner });
+    expect(plan.started).toBe(true);
+    expect(calls[0]).toMatchObject({ file: path.join(root, 'Apps', 'tool', 'tool.exe'), args: ['--hello'], cwd: path.join(root, 'Apps', 'tool') });
+    expect(calls[0]!.env).toMatchObject({ VIBEKEY_ROOT: root, VIBEKEY_DATA_DIR: path.join(root, 'Data', 'tool') });
+  });
+
+  it('dry run starts nothing; missing targets and uninstalled apps are errors', async () => {
+    publish('v1.0.0');
+    const root = makeRoot([releaseManifest(), releaseManifest({ id: 'tool2', launch: { kind: 'exe', path: 'ghost.exe' } })]);
+    const engine = makeEngine(root, mock);
+    await expect(launchApp(engine, 'tool', { dryRun: true })).rejects.toThrow(/not installed/);
+    await engine.install('tool');
+    let spawned = 0;
+    const plan = await launchApp(engine, 'tool', { dryRun: true, spawner: () => ((spawned++), undefined) });
+    expect(plan.started).toBe(false);
+    expect(spawned).toBe(0);
+    await engine.install('tool2');
+    await expect(launchApp(engine, 'tool2', { dryRun: true })).rejects.toThrow(/Launch target "ghost.exe" not found/);
+  });
+
+  it('static apps open via the VibeKey server when running, otherwise via file://', async () => {
+    const root = makeRoot([]);
+    const proj = path.join(root, 'site');
+    fs.mkdirSync(proj, { recursive: true });
+    fs.writeFileSync(path.join(proj, 'index.html'), 'hi');
+    fs.writeFileSync(path.join(root, 'Catalog', 'test.json'), JSON.stringify({ entries: [{ id: 'site', name: 'Site', description: 'd', category: 'AI & Dev', type: 'local-app', mode: 'copy', source: { path: 'site' }, launch: { kind: 'static', path: 'index.html' } }] }));
+    const engine = makeEngine(root, mock);
+    await engine.install('site');
+    expect((await launchApp(engine, 'site', { dryRun: true, serverBase: 'http://127.0.0.1:4490' })).url).toBe('http://127.0.0.1:4490/app/site/index.html');
+    expect((await launchApp(engine, 'site', { dryRun: true })).url).toMatch(/^file:\/\/.*index\.html$/);
+  });
+});
+
+describe('profile export / import', () => {
+  it('round-trips pins, catalog toggles and user manifests', async () => {
+    publish('v1.0.0');
+    const root = makeRoot([releaseManifest()]);
+    const engine = makeEngine(root, mock);
+    await engine.install('tool');
+    engine.setPinned('tool', true);
+    engine.addManifest({ id: 'mine', name: 'Mine', description: 'd', category: 'Productivity', type: 'github-repo', repo: 'me/mine', launch: { kind: 'static', path: 'index.html' } });
+    const profile = engine.exportProfile();
+    expect(profile).toMatchObject({ format: 'vibekey-profile', installed: [{ id: 'tool', version: 'v1.0.0' }], config: { pinned: ['tool'] } });
+
+    const fresh = makeEngine(makeRoot([releaseManifest()]), mock);
+    const r = await fresh.importProfile(JSON.parse(JSON.stringify(profile)), { install: true });
+    expect(r).toMatchObject({ manifestsAdded: ['mine'], installed: ['tool'] });
+    expect(fresh.config.pinned).toEqual(['tool']);
+    expect(fresh.getInstalled('tool')?.version).toBe('v1.0.0');
+    await expect(fresh.importProfile({ format: 'nope' })).rejects.toThrow(/Not a VibeKey profile/);
+  });
+});
+
+describe('portable health', () => {
+  it('reports footprint and a self-contained root', async () => {
+    publish('v1.0.0');
+    const root = makeRoot([releaseManifest()]);
+    const engine = makeEngine(root, mock);
+    await engine.install('tool');
+    const h = engine.health();
+    expect(h.root).toBe(root);
+    expect(h.portable).toBe(true);
+    expect(h.installedCount).toBe(1);
+    expect(h.bytes.apps).toBeGreaterThan(0);
+    expect(h.checks.every((c) => c.ok)).toBe(true);
+  });
+});
+
+describe('staging hygiene', () => {
+  it('only deletes stale staging folders, so a concurrent process is never sabotaged', async () => {
+    const root = makeRoot([]);
+    const staging = path.join(root, 'Apps', '.staging');
+    fs.mkdirSync(path.join(staging, 'fresh'), { recursive: true });
+    fs.mkdirSync(path.join(staging, 'stale'), { recursive: true });
+    const old = new Date(Date.now() - 3 * 3600_000);
+    fs.utimesSync(path.join(staging, 'stale'), old, old);
+    makeEngine(root, mock);
+    expect(fs.existsSync(path.join(staging, 'fresh'))).toBe(true);
+    expect(fs.existsSync(path.join(staging, 'stale'))).toBe(false);
+  });
+});

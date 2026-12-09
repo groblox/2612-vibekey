@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VibeKey</title>
+  <meta name="color-scheme" content="dark light">
+  <script src="theme.js"></script>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232fbf9a'/%3E%3Cpath d='M9 9l7 14 7-14' fill='none' stroke='%230f1115' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand" aria-label="VibeKey">
+        <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--accent)"/><path d="M9 9l7 14 7-14" fill="none" stroke="var(--bg)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>VibeKey</span>
+      </div>
+      <label class="search">
+        <span class="sr-only">Search apps</span>
+        <input id="search" type="search" placeholder="Search apps, categories, tags" autocomplete="off" spellcheck="false">
+        <kbd aria-hidden="true">/</kbd>
+      </label>
+      <div class="top-actions">
+        <button id="btn-theme" class="btn btn-ghost" aria-label="Switch to light theme">Light</button>
+        <button id="btn-check" class="btn">Check updates</button>
+        <button id="btn-add" class="btn btn-primary">+ Add from GitHub</button>
+      </div>
+    </header>
+
+    <nav class="sidebar" aria-label="Library">
+      <ul id="nav-views" class="nav"></ul>
+      <h2 class="nav-title">Categories</h2>
+      <ul id="nav-cats" class="nav"></ul>
+      <div class="sidebar-foot">
+        <button id="btn-health" class="health" aria-haspopup="dialog">
+          <span class="health-dot" id="health-dot"></span>
+          <span class="health-text">
+            <strong id="health-label">Portable</strong>
+            <span id="health-sub">checking…</span>
+          </span>
+        </button>
+      </div>
+    </nav>
+
+    <main class="main" id="main">
+      <div class="main-head">
+        <h1 id="view-title">Discover Catalog</h1>
+        <span id="view-count" class="muted"></span>
+        <span class="spacer"></span>
+        <span id="last-checked" class="muted"></span>
+      </div>
+      <div id="grid" class="grid" role="list"></div>
+      <p id="empty" class="empty" hidden></p>
+    </main>
+  </div>
+
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+
+  <dialog id="dlg-add" class="dialog" aria-labelledby="add-title">
+    <form method="dialog" class="dialog-body" id="add-form">
+      <header class="dialog-head">
+        <h2 id="add-title">Add from GitHub</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close">&times;</button>
+      </header>
+      <p class="muted small">Paste a repository (owner/repo or URL). VibeKey inspects its releases and files and builds a manifest for you to review.</p>
+      <div class="row">
+        <input id="add-input" type="text" placeholder="e.g. BurntSushi/ripgrep or https://github.com/owner/repo" autocomplete="off" spellcheck="false">
+        <button type="button" id="add-inspect" class="btn btn-primary">Inspect</button>
+      </div>
+      <p id="add-error" class="error" hidden></p>
+      <section id="add-preview" hidden>
+        <div class="preview-summary" id="add-summary"></div>
+        <ul id="add-warnings" class="warnings"></ul>
+        <label class="field">
+          <span>Category</span>
+          <select id="add-category"></select>
+        </label>
+        <label class="field">
+          <span>Manifest (editable)</span>
+          <textarea id="add-manifest" rows="12" spellcheck="false"></textarea>
+        </label>
+      </section>
+      <footer class="dialog-foot">
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="button" id="add-save" class="btn" disabled>Save to catalog</button>
+        <button type="button" id="add-install" class="btn btn-primary" disabled>Save &amp; install</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-health" class="dialog" aria-labelledby="health-title">
+    <div class="dialog-body">
+      <header class="dialog-head">
+        <h2 id="health-title">Portable health</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close">&times;</button>
+      </header>
+      <div id="health-body"></div>
+      <footer class="dialog-foot">
+        <a id="health-export" class="btn" href="/api/export" download>Export profile</a>
+        <button type="button" class="btn btn-primary" data-close>Done</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

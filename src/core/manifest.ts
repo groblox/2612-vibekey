@@ -1,0 +1,323 @@
+import { assertRelativeSafe, PathSecurityError } from './paths.js';
+
+export const CATEGORIES = [
+  'AI & Dev',
+  'Audio & Media',
+  'Maps & 3D',
+  'Productivity',
+  'System & Files',
+  'Creative & Retro',
+] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+export type LaunchSpec =
+  | { kind: 'exe'; path: string; args?: string[]; console?: boolean }
+  | { kind: 'command'; command: string; args?: string[]; openUrl?: string }
+  | { kind: 'static'; path: string }
+  | { kind: 'url'; url: string };
+
+interface BaseManifest {
+  id: string;
+  name: string;
+  description: string;
+  category: Category;
+  homepage?: string;
+  license?: string;
+  tags?: string[];
+  /** Relative paths inside the app folder that must survive updates (copied old -> new). */
+  persist?: string[];
+  launch?: LaunchSpec;
+}
+
+export interface GithubReleaseManifest extends BaseManifest {
+  type: 'github-release';
+  repo: string;
+  asset: { pattern: string; exclude?: string[]; saveAs?: string };
+  prerelease?: boolean;
+  sha256?: string;
+  stripTopLevel?: boolean;
+}
+
+export interface SetupStep {
+  command: string;
+  args?: string[];
+}
+
+export interface GithubRepoManifest extends BaseManifest {
+  type: 'github-repo';
+  repo: string;
+  track?: 'release' | 'branch';
+  ref?: string;
+  method?: 'auto' | 'git' | 'zipball';
+  setup?: SetupStep[];
+}
+
+export interface LocalAppManifest extends BaseManifest {
+  type: 'local-app';
+  source: { path: string } | { url: string };
+  mode?: 'reference' | 'copy';
+}
+
+export type PackageManifest = GithubReleaseManifest | GithubRepoManifest | LocalAppManifest;
+
+export interface ValidationResult {
+  ok: boolean;
+  errors: string[];
+  manifest?: PackageManifest;
+}
+
+const ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+// Arguments end up in a cmd.exe command line on Windows; forbid characters that cmd expands inside quotes.
+const UNSAFE_ARG = /["%\r\n\0`]/;
+const BARE_COMMAND = /^[A-Za-z0-9._+-]+$/;
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+export function isHttpUrl(v: unknown, httpsOnly = false): boolean {
+  if (typeof v !== 'string') return false;
+  try {
+    const u = new URL(v);
+    return httpsOnly ? u.protocol === 'https:' : u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function isLocalhostUrl(v: string): boolean {
+  try {
+    const u = new URL(v);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function strArray(v: unknown, label: string, errors: string[], max = 64): string[] | undefined {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || v.length > max || v.some((x) => typeof x !== 'string')) {
+    errors.push(`${label}: must be an array of strings`);
+    return undefined;
+  }
+  return v as string[];
+}
+
+function checkArgs(args: string[] | undefined, label: string, errors: string[]): void {
+  for (const a of args ?? []) if (UNSAFE_ARG.test(a)) errors.push(`${label}: argument contains unsafe character (" % newline backtick)`);
+}
+
+function validateLaunch(v: unknown, errors: string[]): LaunchSpec | undefined {
+  if (v === undefined) return undefined;
+  if (!isObj(v)) {
+    errors.push('launch: must be an object');
+    return undefined;
+  }
+  const kind = v.kind;
+  const args = strArray(v.args, 'launch.args', errors);
+  checkArgs(args, 'launch.args', errors);
+  const relCheck = (val: unknown, label: string): string | undefined => {
+    try {
+      return assertRelativeSafe(val, label);
+    } catch (e) {
+      errors.push(e instanceof PathSecurityError ? e.message : `${label}: invalid`);
+      return undefined;
+    }
+  };
+  switch (kind) {
+    case 'exe': {
+      const p = relCheck(v.path, 'launch.path');
+      if (!p) return undefined;
+      if (v.console !== undefined && typeof v.console !== 'boolean') errors.push('launch.console: must be boolean');
+      return { kind: 'exe', path: p, ...(args ? { args } : {}), ...(v.console === true ? { console: true } : {}) };
+    }
+    case 'command': {
+      if (typeof v.command !== 'string' || !BARE_COMMAND.test(v.command)) {
+        errors.push('launch.command: must be a bare command name (no paths, spaces or shell characters)');
+        return undefined;
+      }
+      let openUrl: string | undefined;
+      if (v.openUrl !== undefined) {
+        if (typeof v.openUrl !== 'string' || !isLocalhostUrl(v.openUrl)) errors.push('launch.openUrl: must be a localhost http(s) URL');
+        else openUrl = v.openUrl;
+      }
+      return { kind: 'command', command: v.command, ...(args ? { args } : {}), ...(openUrl ? { openUrl } : {}) };
+    }
+    case 'static': {
+      const p = relCheck(v.path, 'launch.path');
+      return p ? { kind: 'static', path: p } : undefined;
+    }
+    case 'url': {
+      if (!isHttpUrl(v.url)) {
+        errors.push('launch.url: must be an http(s) URL');
+        return undefined;
+      }
+      return { kind: 'url', url: v.url as string };
+    }
+    default:
+      errors.push('launch.kind: must be one of exe | command | static | url');
+      return undefined;
+  }
+}
+
+/** Validate untrusted JSON into a typed PackageManifest. Never throws. */
+export function validateManifest(input: unknown): ValidationResult {
+  const errors: string[] = [];
+  if (!isObj(input)) return { ok: false, errors: ['manifest: must be an object'] };
+
+  const id = input.id;
+  if (typeof id !== 'string' || !ID_RE.test(id)) errors.push('id: must match [a-z0-9][a-z0-9-]{0,62}');
+  const name = input.name;
+  if (typeof name !== 'string' || name.trim().length === 0 || name.length > 80) errors.push('name: required, 1-80 chars');
+  const description = input.description;
+  if (typeof description !== 'string' || description.length > 400) errors.push('description: required string, max 400 chars');
+  const category = input.category;
+  if (typeof category !== 'string' || !(CATEGORIES as readonly string[]).includes(category)) {
+    errors.push(`category: must be one of ${CATEGORIES.join(' | ')}`);
+  }
+  if (input.homepage !== undefined && !isHttpUrl(input.homepage, true)) errors.push('homepage: must be an https URL');
+  if (input.license !== undefined && (typeof input.license !== 'string' || input.license.length > 60)) errors.push('license: must be a short string');
+  const tags = strArray(input.tags, 'tags', errors, 20);
+  const persistRaw = strArray(input.persist, 'persist', errors, 32);
+  const persist: string[] | undefined = persistRaw
+    ?.map((p) => {
+      try {
+        return assertRelativeSafe(p, 'persist');
+      } catch (e) {
+        errors.push((e as Error).message);
+        return '';
+      }
+    })
+    .filter(Boolean);
+  const launch = validateLaunch(input.launch, errors);
+
+  const base = {
+    id: id as string,
+    name: (name as string)?.trim?.() ?? '',
+    description: description as string,
+    category: category as Category,
+    ...(input.homepage ? { homepage: input.homepage as string } : {}),
+    ...(input.license ? { license: input.license as string } : {}),
+    ...(tags ? { tags } : {}),
+    ...(persist?.length ? { persist } : {}),
+    ...(launch ? { launch } : {}),
+  };
+
+  let manifest: PackageManifest | undefined;
+  switch (input.type) {
+    case 'github-release': {
+      const repo = input.repo;
+      if (typeof repo !== 'string' || !REPO_RE.test(repo)) errors.push('repo: must look like owner/name');
+      const asset = input.asset;
+      let spec: GithubReleaseManifest['asset'] | undefined;
+      if (!isObj(asset) || typeof asset.pattern !== 'string' || asset.pattern.length === 0 || asset.pattern.includes('/')) {
+        errors.push('asset.pattern: required glob matching a release asset name');
+      } else {
+        const exclude = strArray(asset.exclude, 'asset.exclude', errors);
+        let saveAs: string | undefined;
+        if (asset.saveAs !== undefined) {
+          try {
+            saveAs = assertRelativeSafe(asset.saveAs, 'asset.saveAs');
+          } catch (e) {
+            errors.push((e as Error).message);
+          }
+        }
+        spec = { pattern: asset.pattern, ...(exclude ? { exclude } : {}), ...(saveAs ? { saveAs } : {}) };
+      }
+      if (input.sha256 !== undefined && (typeof input.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(input.sha256))) errors.push('sha256: must be 64 hex chars');
+      if (input.prerelease !== undefined && typeof input.prerelease !== 'boolean') errors.push('prerelease: must be boolean');
+      if (input.stripTopLevel !== undefined && typeof input.stripTopLevel !== 'boolean') errors.push('stripTopLevel: must be boolean');
+      if (!launch) errors.push('launch: required for github-release packages');
+      if (spec) {
+        manifest = {
+          ...base,
+          type: 'github-release',
+          repo: repo as string,
+          asset: spec,
+          ...(input.prerelease === true ? { prerelease: true } : {}),
+          ...(typeof input.sha256 === 'string' ? { sha256: input.sha256.toLowerCase() } : {}),
+          ...(typeof input.stripTopLevel === 'boolean' ? { stripTopLevel: input.stripTopLevel } : {}),
+        };
+      }
+      break;
+    }
+    case 'github-repo': {
+      const repo = input.repo;
+      if (typeof repo !== 'string' || !REPO_RE.test(repo)) errors.push('repo: must look like owner/name');
+      if (input.track !== undefined && input.track !== 'release' && input.track !== 'branch') errors.push('track: must be release | branch');
+      if (input.method !== undefined && !['auto', 'git', 'zipball'].includes(input.method as string)) errors.push('method: must be auto | git | zipball');
+      if (input.ref !== undefined && (typeof input.ref !== 'string' || !/^[A-Za-z0-9._/-]{1,100}$/.test(input.ref) || input.ref.startsWith('-') || input.ref.includes('..'))) {
+        errors.push('ref: must be a plain branch or tag name');
+      }
+      if (input.method === 'git' && input.track === 'release') errors.push('method "git" only supports track "branch" (releases are fetched as archives)');
+      let setup: SetupStep[] | undefined;
+      if (input.setup !== undefined) {
+        if (!Array.isArray(input.setup) || input.setup.length > 8) errors.push('setup: must be an array of at most 8 steps');
+        else {
+          setup = [];
+          for (const [i, s] of input.setup.entries()) {
+            if (!isObj(s) || typeof s.command !== 'string' || !BARE_COMMAND.test(s.command)) {
+              errors.push(`setup[${i}].command: must be a bare command name`);
+              continue;
+            }
+            const a = strArray(s.args, `setup[${i}].args`, errors);
+            checkArgs(a, `setup[${i}].args`, errors);
+            setup.push({ command: s.command, ...(a ? { args: a } : {}) });
+          }
+        }
+      }
+      if (!launch) errors.push('launch: required for github-repo packages');
+      manifest = {
+        ...base,
+        type: 'github-repo',
+        repo: repo as string,
+        ...(input.track ? { track: input.track as 'release' | 'branch' } : {}),
+        ...(typeof input.ref === 'string' ? { ref: input.ref } : {}),
+        ...(input.method ? { method: input.method as 'auto' | 'git' | 'zipball' } : {}),
+        ...(setup?.length ? { setup } : {}),
+      };
+      break;
+    }
+    case 'local-app': {
+      const src = input.source;
+      let source: LocalAppManifest['source'] | undefined;
+      const mode = input.mode ?? 'reference';
+      if (mode !== 'reference' && mode !== 'copy') errors.push('mode: must be reference | copy');
+      if (!isObj(src)) errors.push('source: must be {path} or {url}');
+      else if (typeof src.url === 'string') {
+        if (!isHttpUrl(src.url)) errors.push('source.url: must be http(s)');
+        else source = { url: src.url };
+      } else if (typeof src.path === 'string') {
+        // Portable by default: relative to VIBEKEY_ROOT. Leading `../` is tolerated for sibling project
+        // folders; a `reference` to one is flagged non-portable in Portable Health (a `copy` is not).
+        try {
+          if (/^(\.\.[\\/])+/.test(src.path)) {
+            const rest = src.path.replace(/^(\.\.[\\/])+/, '');
+            const lead = src.path.slice(0, src.path.length - rest.length);
+            source = { path: lead.replace(/\\/g, '/') + assertRelativeSafe(rest, 'source.path') };
+          } else source = { path: assertRelativeSafe(src.path, 'source.path') };
+        } catch (e) {
+          errors.push((e as Error).message);
+        }
+      } else errors.push('source: must be {path} or {url}');
+      if (!launch && !(source && 'url' in source)) errors.push('launch: required for local folder apps');
+      if (source) manifest = { ...base, type: 'local-app', source, mode: mode as 'reference' | 'copy' };
+      break;
+    }
+    default:
+      errors.push('type: must be github-release | github-repo | local-app');
+  }
+
+  if (errors.length > 0 || !manifest) return { ok: false, errors };
+  return { ok: true, errors: [], manifest };
+}
+
+export function assertManifest(input: unknown): PackageManifest {
+  const r = validateManifest(input);
+  if (!r.ok || !r.manifest) throw new Error(`Invalid manifest${isObj(input) && input.id ? ` "${String(input.id)}"` : ''}: ${r.errors.join('; ')}`);
+  return r.manifest;
+}
+
+/** True when a local-app reference leaves the portable root (shown as a health warning). */
+export function isExternalReference(m: PackageManifest): boolean {
+  return m.type === 'local-app' && m.mode !== 'copy' && 'path' in m.source && m.source.path.startsWith('../');
+}
