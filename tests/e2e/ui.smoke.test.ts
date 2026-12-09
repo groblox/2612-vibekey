@@ -184,16 +184,18 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     await page.close();
   });
 
-  it('is usable at phone width (no horizontal overflow)', async () => {
-    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
-    const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(srv.url);
-    await expect.poll(() => page.locator('.card').count()).toBeGreaterThan(0);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow).toBeLessThanOrEqual(0);
-    await page.screenshot({ path: path.join(shots, 'mobile.png') });
-    expect(errors).toEqual([]);
-    await page.close();
-  });
+  for (const width of [320, 390]) {
+    it(`is usable at phone width ${width}px (no horizontal overflow)`, async () => {
+      const page = await browser.newPage({ viewport: { width, height: 800 } });
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto(srv.url);
+      await expect.poll(() => page.locator('.card').count()).toBeGreaterThan(0);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: path.join(shots, `mobile-${width}.png`) });
+      expect(errors).toEqual([]);
+      await page.close();
+    });
+  }
 });
