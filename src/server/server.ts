@@ -1,0 +1,307 @@
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import type { Engine, OperationResult, Progress } from '../core/engine.js';
+import { inspectGithub } from '../core/inspect.js';
+import { launchApp, openFolder, type LaunchContext } from '../core/launch.js';
+import { CATEGORIES } from '../core/manifest.js';
+import { isInside, programDir } from '../core/paths.js';
+
+export interface Job {
+  id: string;
+  kind: 'install' | 'update' | 'update-all';
+  target: string;
+  status: 'running' | 'done' | 'error';
+  progress?: Progress;
+  results?: OperationResult[];
+  error?: string;
+  startedAt: string;
+}
+
+export interface ServerOptions {
+  engine: Engine;
+  host?: string;
+  port?: number;
+  uiDir?: string;
+  launchCtx?: Pick<LaunchContext, 'dryRun' | 'spawner'>;
+}
+
+export interface RunningServer {
+  server: http.Server;
+  url: string;
+  port: number;
+  host: string;
+  close(): Promise<void>;
+}
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.woff2': 'font/woff2',
+  '.map': 'application/json',
+};
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function send(res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
+  res.end(payload);
+}
+
+async function readJson(req: http.IncomingMessage, limit = 256 * 1024): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > limit) throw new HttpError(413, 'Request body too large');
+    chunks.push(c as Buffer);
+  }
+  if (size === 0) return {};
+  try {
+    const v = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new Error('not an object');
+    return v as Record<string, unknown>;
+  } catch {
+    throw new HttpError(400, 'Body must be a JSON object');
+  }
+}
+
+export async function startServer(opts: ServerOptions): Promise<RunningServer> {
+  const { engine } = opts;
+  const host = opts.host ?? engine.config.host;
+  const uiDir = opts.uiDir ?? path.join(programDir(), 'ui');
+  const jobs = new Map<string, Job>();
+  let boundPort = 0;
+
+  const allowedHosts = (): Set<string> => new Set([`127.0.0.1:${boundPort}`, `localhost:${boundPort}`, `[::1]:${boundPort}`]);
+  const serverBase = () => `http://${host === 'localhost' ? 'localhost' : '127.0.0.1'}:${boundPort}`;
+
+  const startJob = (kind: Job['kind'], target: string, run: (onProgress: (p: Progress) => void) => Promise<OperationResult[]>): Job => {
+    const job: Job = { id: randomBytes(6).toString('hex'), kind, target, status: 'running', startedAt: new Date().toISOString() };
+    jobs.set(job.id, job);
+    if (jobs.size > 100) jobs.delete(jobs.keys().next().value as string);
+    run((p) => {
+      job.progress = p;
+    })
+      .then((results) => {
+        job.results = results;
+        job.status = 'done';
+      })
+      .catch((e: unknown) => {
+        job.error = e instanceof Error ? e.message : String(e);
+        job.status = 'error';
+      });
+    return job;
+  };
+
+  const state = () => {
+    const apps = engine.listApps();
+    return {
+      apps: apps.map((a) => ({
+        id: a.manifest.id,
+        manifest: a.manifest,
+        installed: a.installed
+          ? {
+              version: a.installed.version,
+              method: a.installed.method,
+              installedAt: a.installed.installedAt,
+              updatedAt: a.installed.updatedAt,
+              warnings: a.installed.warnings ?? [],
+              path: path.relative(engine.paths.root, a.appDir ?? engine.appDir(a.manifest.id)).replace(/\\/g, '/'),
+            }
+          : null,
+        update: a.update,
+        pinned: a.pinned,
+        hasRollback: a.hasRollback,
+        inCatalog: a.inCatalog,
+      })),
+      categories: CATEGORIES,
+      catalogs: engine.catalogSources,
+      catalogErrors: engine.catalogErrors,
+      lastCheckedAt: engine.lastCheckedAt ?? null,
+      root: engine.paths.root,
+    };
+  };
+
+  async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+    const route = url.pathname.slice('/api/'.length);
+    const method = req.method ?? 'GET';
+    if (method !== 'GET') {
+      // CSRF / DNS-rebinding defence: only same-origin scripted calls carrying our header may mutate.
+      if (req.headers['x-vibekey'] !== '1') throw new HttpError(403, 'Missing X-VibeKey header');
+      const origin = req.headers.origin;
+      if (origin && !allowedHosts().has(new URL(origin).host)) throw new HttpError(403, 'Cross-origin request refused');
+    }
+    const parts = route.split('/').filter(Boolean).map(decodeURIComponent);
+    const [head, arg] = parts;
+
+    if (method === 'GET') {
+      switch (head) {
+        case 'ping':
+          return send(res, 200, { ok: true, app: 'vibekey' });
+        case 'state':
+          return send(res, 200, state());
+        case 'health':
+          return send(res, 200, engine.health());
+        case 'export':
+          return send(res, 200, engine.exportProfile(), {
+            'content-disposition': `attachment; filename="vibekey-profile-${new Date().toISOString().slice(0, 10)}.json"`,
+          });
+        case 'jobs': {
+          const job = arg ? jobs.get(arg) : undefined;
+          if (!job) throw new HttpError(404, 'Unknown job');
+          return send(res, 200, job);
+        }
+      }
+      throw new HttpError(404, 'Unknown endpoint');
+    }
+
+    if (method !== 'POST') throw new HttpError(405, 'Method not allowed');
+    const body = await readJson(req);
+    const needId = (): string => {
+      if (!arg) throw new HttpError(400, 'Missing package id');
+      return arg;
+    };
+    switch (head) {
+      case 'install':
+        return send(res, 202, startJob('install', needId(), async (p) => [await engine.install(needId(), p)]));
+      case 'update':
+        return send(res, 202, startJob('update', needId(), async (p) => [await engine.update(needId(), p)]));
+      case 'update-all':
+        return send(res, 202, startJob('update-all', '*', (p) => engine.updateAll((_id, pr) => p(pr))));
+      case 'rollback':
+        return send(res, 200, await engine.rollback(needId()));
+      case 'remove':
+        return send(res, 200, await engine.remove(needId(), { purgeData: body.purgeData === true }));
+      case 'check-updates': {
+        const results = await engine.checkUpdates({ catalog: body.catalog === true });
+        return send(res, 200, { results, checkedAt: engine.lastCheckedAt });
+      }
+      case 'launch': {
+        const plan = await launchApp(engine, needId(), { serverBase: serverBase(), ...opts.launchCtx });
+        return send(res, 200, plan);
+      }
+      case 'open-folder': {
+        const dir = openFolder(engine, needId(), opts.launchCtx ?? {});
+        return send(res, 200, { ok: true, dir });
+      }
+      case 'pin': {
+        engine.setPinned(needId(), body.pinned !== false);
+        return send(res, 200, { ok: true, pinned: engine.config.pinned });
+      }
+      case 'catalogs': {
+        if (typeof body.name !== 'string' || typeof body.enabled !== 'boolean') throw new HttpError(400, 'Expected {name, enabled}');
+        engine.setCatalogEnabled(body.name, body.enabled);
+        return send(res, 200, state());
+      }
+      case 'inspect': {
+        if (typeof body.input !== 'string') throw new HttpError(400, 'Expected {input}');
+        return send(res, 200, await inspectGithub(engine.github, body.input));
+      }
+      case 'add': {
+        const m = engine.addManifest(body.manifest);
+        if (body.install === true) return send(res, 202, { manifest: m, job: startJob('install', m.id, async (p) => [await engine.install(m.id, p)]) });
+        return send(res, 200, { manifest: m });
+      }
+    }
+    throw new HttpError(404, 'Unknown endpoint');
+  }
+
+  function serveFile(res: http.ServerResponse, file: string, extraHeaders: Record<string, string> = {}): void {
+    const ext = path.extname(file).toLowerCase();
+    const stat = fs.statSync(file);
+    res.writeHead(200, { 'content-type': MIME[ext] ?? 'application/octet-stream', 'content-length': stat.size, 'x-content-type-options': 'nosniff', ...extraHeaders });
+    fs.createReadStream(file).pipe(res);
+  }
+
+  function serveStatic(res: http.ServerResponse, baseDir: string, rel: string, headers: Record<string, string> = {}): void {
+    let relPath = rel.replace(/^\/+/, '');
+    if (relPath === '') relPath = 'index.html';
+    let target: string;
+    try {
+      target = path.resolve(baseDir, relPath);
+    } catch {
+      throw new HttpError(400, 'Bad path');
+    }
+    if (relPath.includes('\0') || !isInside(baseDir, target)) throw new HttpError(403, 'Forbidden');
+    if (fs.existsSync(target) && fs.statSync(target).isDirectory()) target = path.join(target, 'index.html');
+    if (!fs.existsSync(target) || !fs.statSync(target).isFile()) throw new HttpError(404, 'Not found');
+    // Refuse symlink/junction escapes from an app folder.
+    const real = fs.realpathSync(target);
+    if (!isInside(fs.realpathSync(baseDir), real)) throw new HttpError(403, 'Forbidden');
+    serveFile(res, target, headers);
+  }
+
+  const server = http.createServer((req, res) => {
+    void (async () => {
+      try {
+        const hostHeader = (req.headers.host ?? '').toLowerCase();
+        if (!allowedHosts().has(hostHeader)) throw new HttpError(403, 'Bad Host header');
+        const url = new URL(req.url ?? '/', `http://${hostHeader}`);
+        if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+        if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method not allowed');
+        if (url.pathname.startsWith('/app/')) {
+          const rest = decodeURIComponent(url.pathname.slice('/app/'.length));
+          const slash = rest.indexOf('/');
+          const id = slash === -1 ? rest : rest.slice(0, slash);
+          const info = engine.getInstalled(id);
+          if (!info) throw new HttpError(404, 'App not installed');
+          const root = engine.resolveAppRoot(info);
+          // Apps are untrusted code: sandbox them from the launcher's origin-level privileges.
+          return serveStatic(res, root, slash === -1 ? '' : rest.slice(slash + 1), { 'content-security-policy': 'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads' });
+        }
+        return serveStatic(res, uiDir, decodeURIComponent(url.pathname), {
+          'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+          'cache-control': 'no-cache',
+        });
+      } catch (e) {
+        if (res.headersSent) return void res.end();
+        if (e instanceof HttpError) return send(res, e.status, { error: e.message });
+        return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
+      }
+    })();
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(opts.port ?? engine.config.port, host, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  boundPort = (server.address() as AddressInfo).port;
+  const shown = host === 'localhost' ? 'localhost' : '127.0.0.1';
+  return {
+    server,
+    url: `http://${shown}:${boundPort}`,
+    port: boundPort,
+    host,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections?.();
+        server.close(() => resolve());
+      }),
+  };
+}

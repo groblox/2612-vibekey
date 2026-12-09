@@ -5,3 +5,11 @@ dist/
 *.log
 .DS_Store
 Thumbs.db
+
+# VibeKey runtime state — never committed (portable user data lives here)
+/Apps/
+/Data/
+/config.json
+/Catalog/user/
+/Runtime/
+test-results/

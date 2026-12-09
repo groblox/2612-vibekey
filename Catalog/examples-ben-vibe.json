@@ -1,0 +1,61 @@
+{
+  "name": "Ben's vibe-coded apps (examples)",
+  "description": "Templates showing how local vibe-coded projects plug into VibeKey. Paths are relative to VIBEKEY_ROOT; adjust them to where your project folders live, then enable this catalog from the sidebar or with `vibekey catalog enable examples-ben-vibe`.",
+  "entries": [
+    {
+      "id": "woodland-rts",
+      "name": "Woodland RTS (portable copy)",
+      "description": "Static Vite build copied INTO Apps/ so it travels with the drive. Build it first (`npm run build`), then Install.",
+      "category": "Creative & Retro",
+      "type": "local-app",
+      "mode": "copy",
+      "source": { "path": "../2611-woodland-rts/dist" },
+      "launch": { "kind": "static", "path": "index.html" },
+      "tags": ["example", "vite", "static", "game"]
+    },
+    {
+      "id": "finance-trackr",
+      "name": "FinanceTrackr (live folder)",
+      "description": "Node + Vite app run straight from its project folder (reference mode — flagged in Portable Health because it lives outside the root).",
+      "category": "Productivity",
+      "type": "local-app",
+      "mode": "reference",
+      "source": { "path": "../2610FinanceTrackr" },
+      "launch": { "kind": "command", "command": "npm", "args": ["start"], "openUrl": "http://127.0.0.1:8787" },
+      "tags": ["example", "node", "finance"]
+    },
+    {
+      "id": "musicfixer",
+      "name": "MusicFixer (batch launcher)",
+      "description": "Python music-library tool started through its own MusicFixer.bat launcher.",
+      "category": "Audio & Media",
+      "type": "local-app",
+      "mode": "reference",
+      "source": { "path": "../2610musicfixer" },
+      "launch": { "kind": "exe", "path": "MusicFixer.bat" },
+      "tags": ["example", "python", "audio"]
+    },
+    {
+      "id": "dji-sightline",
+      "name": "DJI Sightline (template)",
+      "description": "Template for a map/drone web app: points at the project's built dist/ folder. Adjust source.path and launch.path to your layout.",
+      "category": "Maps & 3D",
+      "type": "local-app",
+      "mode": "copy",
+      "source": { "path": "../2612-dji-sightline/dist" },
+      "launch": { "kind": "static", "path": "index.html" },
+      "tags": ["example", "template", "maps", "drone"]
+    },
+    {
+      "id": "riffle",
+      "name": "Riffle (template)",
+      "description": "Template for a Vite dev-server project: runs `npm run dev` from the project folder and opens it once the port answers.",
+      "category": "Audio & Media",
+      "type": "local-app",
+      "mode": "reference",
+      "source": { "path": "../riffle" },
+      "launch": { "kind": "command", "command": "npm", "args": ["run", "dev"], "openUrl": "http://localhost:5173" },
+      "tags": ["example", "template", "vite"]
+    }
+  ]
+}

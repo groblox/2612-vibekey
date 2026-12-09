@@ -1,0 +1,323 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { Engine, type Progress } from './core/engine.js';
+import { inspectGithub } from './core/inspect.js';
+import { launchApp, openFolder, browserCommand } from './core/launch.js';
+import { detectRoot } from './core/paths.js';
+import { defaultSpawner } from './core/proc.js';
+import { startServer } from './server/server.js';
+
+export interface CliIO {
+  out(line: string): void;
+  err(line: string): void;
+}
+
+const HELP = `VibeKey — portable launcher & GitHub auto-updating package hub
+
+Usage: vibekey [--root <dir>] <command> [options]
+
+  ui [--port N] [--no-open]       start the launcher UI (default http://127.0.0.1:4490)
+  list [--installed] [--category <name>] [--json]
+  info <id>                       show a package manifest and install state
+  check-updates [ids…] [--catalog] [--json]
+                                  read-only; --catalog verifies every catalog entry against GitHub
+  install <id…>                   install (or update) packages
+  update <id…> | update --all     update packages from GitHub
+  rollback <id>                   swap back to the previous version
+  remove <id> [--purge]           uninstall (keeps Data/<id>/ unless --purge)
+  launch <id>                     start an installed app
+  open <id>                       open an app's folder
+  add-github <owner/repo|url> [--save] [--install] [--json]
+                                  inspect a repo and generate a manifest
+  pin <id> | unpin <id>
+  catalog list | enable <name> | disable <name>
+  export [file] | import <file> [--install]
+  health [--json]                 portable-state report
+
+Environment: VIBEKEY_ROOT, GITHUB_TOKEN / GH_TOKEN (or \`gh auth login\`) to avoid API rate limits.
+`;
+
+function fmtBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const u = ['KB', 'MB', 'GB', 'TB'];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(v >= 100 ? 0 : 1)} ${u[i]}`;
+}
+
+function table(rows: string[][], io: CliIO): void {
+  if (rows.length === 0) return;
+  const widths = rows[0]!.map((_, c) => Math.max(...rows.map((r) => (r[c] ?? '').length)));
+  for (const r of rows) io.out(r.map((cell, c) => (c === r.length - 1 ? cell : cell.padEnd(widths[c]!))).join('  ').trimEnd());
+}
+
+function progressPrinter(io: CliIO, prefix = ''): (p: Progress) => void {
+  let lastPhase = '';
+  let lastPct = -1;
+  return (p) => {
+    if (p.phase === 'download' && p.total && p.received !== undefined) {
+      const pct = Math.floor((p.received / p.total) * 10) * 10;
+      if (pct !== lastPct) {
+        lastPct = pct;
+        io.err(`${prefix}  downloading ${pct}% (${fmtBytes(p.received)} / ${fmtBytes(p.total)})`);
+      }
+      return;
+    }
+    if (p.phase !== lastPhase) {
+      lastPhase = p.phase;
+      if (p.phase !== 'done') io.err(`${prefix}  ${p.phase}${p.message ? `: ${p.message}` : ''}`);
+    }
+  };
+}
+
+function openUi(url: string, appMode: boolean): void {
+  if (process.platform === 'win32' && appMode) {
+    const pf = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter(Boolean) as string[];
+    const candidates = pf.flatMap((b) => [
+      path.join(b, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(b, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    ]);
+    const exe = candidates.find((c) => fs.existsSync(c));
+    if (exe) {
+      defaultSpawner(exe, [`--app=${url}`, '--window-size=1280,820'], {});
+      return;
+    }
+  }
+  const c = browserCommand(url);
+  defaultSpawner(c.file, c.args, {});
+}
+
+export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        root: { type: 'string' },
+        json: { type: 'boolean' },
+        installed: { type: 'boolean' },
+        category: { type: 'string' },
+        catalog: { type: 'boolean' },
+        all: { type: 'boolean' },
+        purge: { type: 'boolean' },
+        save: { type: 'boolean' },
+        install: { type: 'boolean' },
+        port: { type: 'string' },
+        'no-open': { type: 'boolean' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    });
+  } catch (e) {
+    io.err((e as Error).message);
+    io.err('Run `vibekey --help` for usage.');
+    return 2;
+  }
+  const { values: v, positionals } = parsed;
+  const [cmd, ...rest] = positionals;
+  if (v.help || !cmd || cmd === 'help') {
+    io.out(HELP);
+    return cmd || v.help ? 0 : 2;
+  }
+
+  const engine = new Engine({ root: detectRoot({ root: v.root, env }), env });
+  const json = v.json === true;
+  const need = (what: string): string[] => {
+    if (rest.length === 0) throw new Error(`Usage: vibekey ${cmd} <${what}>`);
+    return rest;
+  };
+
+  try {
+    switch (cmd) {
+      case 'ui': {
+        const port = v.port !== undefined ? Number(v.port) : engine.config.port;
+        if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid port "${v.port}"`);
+        try {
+          const srv = await startServer({ engine, port });
+          io.out(`VibeKey is running at ${srv.url}  (root: ${engine.paths.root})`);
+          io.out('Press Ctrl+C to stop.');
+          if (!v['no-open']) openUi(srv.url, engine.config.appMode);
+          await new Promise<void>((resolve) => {
+            const stop = () => void srv.close().then(resolve);
+            process.once('SIGINT', stop);
+            process.once('SIGTERM', stop);
+          });
+          return 0;
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e;
+          const base = `http://127.0.0.1:${port}`;
+          const alive = await fetch(`${base}/api/ping`, { signal: AbortSignal.timeout(2000) }).then((r) => r.json() as Promise<{ app?: string }>).catch(() => null);
+          if (alive?.app === 'vibekey') {
+            io.out(`VibeKey is already running at ${base}`);
+            if (!v['no-open']) openUi(base, engine.config.appMode);
+            return 0;
+          }
+          throw new Error(`Port ${port} is in use by another program. Try \`vibekey ui --port ${port + 1}\`.`);
+        }
+      }
+      case 'list': {
+        let apps = engine.listApps();
+        if (v.installed) apps = apps.filter((a) => a.installed);
+        if (v.category) apps = apps.filter((a) => a.manifest.category.toLowerCase() === v.category!.toLowerCase());
+        if (json) {
+          io.out(JSON.stringify(apps.map((a) => ({ id: a.manifest.id, name: a.manifest.name, category: a.manifest.category, type: a.manifest.type, installed: a.installed?.version ?? null, latest: a.update?.latest ?? null, updateAvailable: a.update?.available ?? false })), null, 2));
+          return 0;
+        }
+        table(
+          [
+            ['ID', 'NAME', 'CATEGORY', 'INSTALLED', 'LATEST'],
+            ...apps.map((a) => [a.manifest.id, a.manifest.name, a.manifest.category, a.installed ? a.installed.version : '-', a.update?.available ? `${a.update.latest} (update)` : (a.update?.latest ?? '')]),
+          ],
+          io,
+        );
+        return 0;
+      }
+      case 'info': {
+        const id = need('id')[0]!;
+        const m = engine.requireManifest(id);
+        io.out(JSON.stringify({ manifest: m, installed: engine.getInstalled(id) }, null, 2));
+        return 0;
+      }
+      case 'check-updates': {
+        const results = await engine.checkUpdates({ ...(rest.length ? { ids: rest } : {}), catalog: v.catalog === true });
+        const failed = results.filter((r) => !r.resolved);
+        if (json) io.out(JSON.stringify({ results, rate: engine.github.rate }, null, 2));
+        else {
+          table(
+            [
+              ['ID', 'INSTALLED', 'LATEST', 'STATUS', 'ASSET'],
+              ...results.map((r) => [r.id, r.installed ?? '-', r.latest ?? '-', !r.resolved ? `ERROR: ${r.error}` : r.available ? 'update available' : r.installed ? 'up to date' : 'not installed', r.assetName ?? '']),
+            ],
+            io,
+          );
+          const rate = engine.github.rate;
+          io.out(`\n${results.length} checked, ${results.filter((r) => r.available).length} update(s), ${failed.length} unresolved.${rate.remaining !== undefined ? ` GitHub API: ${rate.remaining}/${rate.limit} left${rate.authenticated ? ' (authenticated)' : ''}.` : ''}`);
+        }
+        return failed.length ? 1 : 0;
+      }
+      case 'install':
+      case 'update': {
+        if (cmd === 'update' && v.all) {
+          const res = await engine.updateAll((id, p) => progressPrinter(io, id)(p));
+          if (res.length === 0) io.out('Everything is up to date.');
+          for (const r of res) io.out(r.message);
+          return res.some((r) => r.message.startsWith('FAILED')) ? 1 : 0;
+        }
+        let code = 0;
+        for (const id of need('id…')) {
+          try {
+            const r = cmd === 'install' ? await engine.install(id, progressPrinter(io, id)) : await engine.update(id, progressPrinter(io, id));
+            io.out(r.message);
+            for (const w of r.warnings) io.err(`  note: ${w}`);
+          } catch (e) {
+            io.err(`${id}: ${(e as Error).message}`);
+            code = 1;
+          }
+        }
+        return code;
+      }
+      case 'rollback': {
+        const r = await engine.rollback(need('id')[0]!);
+        io.out(r.message);
+        return 0;
+      }
+      case 'remove': {
+        const r = await engine.remove(need('id')[0]!, { purgeData: v.purge === true });
+        io.out(r.message);
+        return 0;
+      }
+      case 'launch': {
+        const plan = await launchApp(engine, need('id')[0]!, {});
+        io.out(`Launched: ${plan.description}`);
+        return 0;
+      }
+      case 'open': {
+        io.out(openFolder(engine, need('id')[0]!));
+        return 0;
+      }
+      case 'pin':
+      case 'unpin':
+        engine.setPinned(need('id')[0]!, cmd === 'pin');
+        io.out(`${cmd === 'pin' ? 'Pinned' : 'Unpinned'} ${rest[0]}`);
+        return 0;
+      case 'add-github': {
+        const r = await inspectGithub(engine.github, need('owner/repo')[0]!);
+        if (json) io.out(JSON.stringify(r, null, 2));
+        else {
+          io.out(`${r.repo.fullName} — ${r.detection.reason}`);
+          io.out(JSON.stringify(r.manifest, null, 2));
+          for (const w of r.warnings) io.err(`  note: ${w}`);
+        }
+        if (v.save || v.install) {
+          const m = engine.addManifest(r.manifest);
+          io.out(`Saved Catalog/user/${m.id}.json`);
+          if (v.install) io.out((await engine.install(m.id, progressPrinter(io, m.id))).message);
+        } else if (!json) io.out('\n(not saved — add --save to add it to your catalog, or --install to also install it)');
+        return 0;
+      }
+      case 'catalog': {
+        const [sub, name] = rest;
+        if (sub === 'enable' || sub === 'disable') {
+          if (!name) throw new Error(`Usage: vibekey catalog ${sub} <name>`);
+          engine.setCatalogEnabled(name, sub === 'enable');
+          io.out(`${sub === 'enable' ? 'Enabled' : 'Disabled'} catalog "${name}"`);
+          return 0;
+        }
+        table([['CATALOG', 'ENABLED', 'ENTRIES'], ...engine.catalogSources.map((s) => [s.name, s.enabled ? 'yes' : 'no', String(s.count)])], io);
+        for (const e of engine.catalogErrors) io.err(`catalog error: ${e}`);
+        return engine.catalogErrors.length ? 1 : 0;
+      }
+      case 'export': {
+        const profile = JSON.stringify(engine.exportProfile(), null, 2);
+        if (rest[0]) {
+          fs.writeFileSync(path.resolve(rest[0]), `${profile}\n`);
+          io.out(`Wrote ${rest[0]}`);
+        } else io.out(profile);
+        return 0;
+      }
+      case 'import': {
+        const file = need('file')[0]!;
+        const r = await engine.importProfile(JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')), { install: v.install === true, onProgress: (id, p) => progressPrinter(io, id)(p) });
+        io.out(`Imported ${r.manifestsAdded.length} manifest(s). ${r.missing.length} app(s) not installed${r.missing.length ? `: ${r.missing.join(', ')}` : ''}.`);
+        for (const x of r.rejected) io.err(`rejected: ${x}`);
+        return 0;
+      }
+      case 'health': {
+        const h = engine.health();
+        if (json) io.out(JSON.stringify(h, null, 2));
+        else {
+          io.out(`Root:      ${h.root}`);
+          io.out(`Footprint: ${fmtBytes(h.bytes.total)} (apps ${fmtBytes(h.bytes.apps)}, data ${fmtBytes(h.bytes.data)}, rollback ${fmtBytes(h.bytes.rollback)})`);
+          io.out(`Portable:  ${h.portable ? 'YES — self-contained' : 'NO — see warnings'}`);
+          for (const c of h.checks) io.out(`  [${c.ok ? 'ok' : '!!'}] ${c.label} — ${c.detail}`);
+        }
+        return h.portable ? 0 : 1;
+      }
+      default:
+        io.err(`Unknown command "${cmd}".`);
+        io.err('Run `vibekey --help` for usage.');
+        return 2;
+    }
+  } catch (e) {
+    io.err(`Error: ${(e as Error).message}`);
+    return 1;
+  }
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isMain) {
+  runCli(process.argv.slice(2), { out: (l) => console.log(l), err: (l) => console.error(l) }).then(
+    (code) => process.exit(code),
+    (e) => {
+      console.error(e);
+      process.exit(1);
+    },
+  );
+}
