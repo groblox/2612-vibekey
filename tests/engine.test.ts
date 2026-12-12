@@ -444,6 +444,132 @@ describe('portable health', () => {
   });
 });
 
+describe('per-app health', () => {
+  const local = (id: string, launch: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
+    id, name: id.toUpperCase(), description: 'd', category: 'AI & Dev', type: 'local-app', mode: 'copy', source: { path: `src-${id}` }, launch, ...over,
+  });
+
+  /** Install local apps (no network involved) from the given manifests. */
+  async function setup(...entries: ReturnType<typeof local>[]) {
+    const root = makeRoot(entries);
+    for (const e of entries) {
+      fs.mkdirSync(path.join(root, `src-${e.id}`, 'bin'), { recursive: true });
+      for (const f of ['index.html', 'bin/app.exe']) fs.writeFileSync(path.join(root, `src-${e.id}`, f), 'x');
+    }
+    const engine = makeEngine(root, mock);
+    for (const e of entries) await engine.install(e.id);
+    return { root, engine };
+  }
+
+  const editState = (root: string, id: string, edit: (state: any) => void) => {
+    const file = path.join(root, 'Apps', id, '.vibekey.json');
+    const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+    edit(state);
+    fs.writeFileSync(file, JSON.stringify(state));
+  };
+
+  const problemsOf = (engine: ReturnType<typeof makeEngine>, id: string) => engine.health().apps.find((a) => a.id === id)!.problems;
+
+  /** Every file and folder under `dir`, with contents and mtimes. */
+  function snapshot(dir: string): string[] {
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const p = path.join(dir, e.name);
+      const stat = fs.lstatSync(p);
+      if (e.isDirectory()) return [`${p}/ ${stat.mtimeMs}`, ...snapshot(p)];
+      return [`${p} ${stat.mtimeMs} ${e.isFile() ? fs.readFileSync(p, 'base64') : 'link'}`];
+    });
+  }
+
+  it('reports every healthy app as ok', async () => {
+    const { engine } = await setup(local('web', { kind: 'static', path: 'index.html' }), local('tool', { kind: 'exe', path: '**/app.exe' }, { persist: ['settings/user.json'] }));
+    const h = engine.health();
+    expect(h.healthy).toBe(true);
+    expect(h.apps).toEqual([
+      { id: 'tool', name: 'TOOL', ok: true, problems: [] },
+      { id: 'web', name: 'WEB', ok: true, problems: [] },
+    ]);
+  });
+
+  it('flags a missing exe or static launch target, including glob targets', async () => {
+    const { root, engine } = await setup(local('web', { kind: 'static', path: 'index.html' }), local('tool', { kind: 'exe', path: '**/app.exe' }), local('plain', { kind: 'exe', path: 'bin/app.exe' }));
+    fs.rmSync(path.join(root, 'Apps', 'web', 'index.html'));
+    fs.rmSync(path.join(root, 'Apps', 'tool', 'bin', 'app.exe'));
+    // a folder where the file should be is just as broken
+    fs.rmSync(path.join(root, 'Apps', 'plain', 'bin', 'app.exe'));
+    fs.mkdirSync(path.join(root, 'Apps', 'plain', 'bin', 'app.exe'));
+    const h = engine.health();
+    expect(h.healthy).toBe(false);
+    expect(problemsOf(engine, 'web')).toEqual([{ kind: 'launch-target', message: 'launch target "index.html" is missing' }]);
+    expect(problemsOf(engine, 'tool')).toEqual([{ kind: 'launch-target', message: 'launch target "**/app.exe" is missing' }]);
+    expect(problemsOf(engine, 'plain')).toEqual([{ kind: 'launch-target', message: 'launch target "bin/app.exe" is missing' }]);
+  });
+
+  it('flags a missing reference folder', async () => {
+    const { root, engine } = await setup(local('ref', { kind: 'static', path: 'index.html' }, { mode: 'reference' }));
+    expect(engine.health().healthy).toBe(true);
+    fs.rmSync(path.join(root, 'src-ref'), { recursive: true, force: true });
+    expect(problemsOf(engine, 'ref')).toEqual([{ kind: 'reference', message: 'reference folder "src-ref" is missing' }]);
+  });
+
+  it('flags persist paths that escape the app folder, by spelling or through a link', async () => {
+    const { root, engine } = await setup(local('spelled', { kind: 'static', path: 'index.html' }), local('linked', { kind: 'static', path: 'index.html' }, { persist: ['settings/user.json'] }));
+    editState(root, 'spelled', (s) => (s.manifest.persist = ['ok.json', '../../Data']));
+    const outside = tmpDir();
+    fs.writeFileSync(path.join(outside, 'user.json'), '{}');
+    fs.symlinkSync(outside, path.join(root, 'Apps', 'linked', 'settings'), 'junction');
+
+    const spelled = problemsOf(engine, 'spelled');
+    expect(spelled.map((p) => p.kind)).toEqual(['state', 'persist']);
+    expect(spelled[1]!.message).toBe('persist path "../../Data" escapes the app folder');
+    expect(problemsOf(engine, 'linked')).toEqual([{ kind: 'persist', message: 'persist path "settings/user.json" escapes the app folder' }]);
+  });
+
+  it('names folders whose .vibekey.json is missing, corrupt or invalid instead of hiding them', async () => {
+    const { root, engine } = await setup(...['corrupt', 'badmanifest', 'noversion', 'badid', 'moved'].map((id) => local(id, { kind: 'static', path: 'index.html' })));
+    const state = (id: string) => path.join(root, 'Apps', id, '.vibekey.json');
+    fs.mkdirSync(path.join(root, 'Apps', 'stray'));
+    fs.writeFileSync(state('corrupt'), '{ nope');
+    editState(root, 'badmanifest', (s) => (s.manifest.category = 'Nonsense'));
+    editState(root, 'noversion', (s) => delete s.version);
+    editState(root, 'badid', (s) => (s.id = 42));
+    fs.renameSync(path.join(root, 'Apps', 'moved'), path.join(root, 'Apps', 'moved-copy'));
+    fs.writeFileSync(path.join(root, 'Apps', 'not-a-folder.txt'), 'x');
+
+    const h = engine.health();
+    expect(h.healthy).toBe(false);
+    expect(Object.fromEntries(h.apps.map((a) => [a.id, a.problems.map((p) => p.message).join(' | ')]))).toEqual({
+      badid: '.vibekey.json is invalid: id: does not match the manifest id',
+      badmanifest: expect.stringMatching(/^\.vibekey\.json is invalid: category: must be one of/),
+      corrupt: '.vibekey.json is corrupt (not valid JSON)',
+      'moved-copy': '.vibekey.json belongs to package "moved", not to this folder',
+      noversion: '.vibekey.json is invalid: version: must be a string',
+      stray: '.vibekey.json is missing',
+    });
+  });
+
+  it('is strictly read-only and makes no network calls', async () => {
+    const { root, engine } = await setup(local('web', { kind: 'static', path: 'index.html' }));
+    fs.mkdirSync(path.join(root, 'Apps', 'stray'));
+    fs.rmSync(path.join(root, 'Apps', 'web', 'index.html'));
+    const stale = path.join(root, 'Apps', '.staging', 'stale');
+    fs.mkdirSync(stale, { recursive: true });
+    const old = new Date(Date.now() - 3 * 3600_000);
+    fs.utimesSync(stale, old, old);
+    const before = snapshot(root);
+    mock.log.length = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    try {
+      expect(engine.health().healthy).toBe(false);
+      expect(makeEngine(root, mock, { readOnly: true }).health().healthy).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+    expect(mock.log).toEqual([]);
+    expect(snapshot(root)).toEqual(before);
+  });
+});
+
 describe('staging hygiene', () => {
   it('only deletes stale staging folders, so a concurrent process is never sabotaged', async () => {
     const root = makeRoot([]);

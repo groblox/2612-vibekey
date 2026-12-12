@@ -14,12 +14,14 @@ import {
   type LocalAppManifest,
   type PackageManifest,
 } from './manifest.js';
-import { dirSize, ensureRoot, isInside, resolveInside, type RootPaths } from './paths.js';
+import { dirSize, ensureRoot, isInside, resolveInside, rootPaths, type RootPaths } from './paths.js';
 import { git, gitAvailable, runCommand } from './proc.js';
 import {
   loadUpdateCache,
   readInstalled,
+  readState,
   saveUpdateCache,
+  STATE_FILE,
   writeInstalled,
   type InstalledInfo,
   type UpdateCache,
@@ -42,6 +44,21 @@ export interface EngineOptions {
   gitBase?: string;
   /** Pause between rename retries (ms); tests lower it. */
   renameRetryMs?: number;
+  /** Touch nothing on construction (no folder skeleton, catalog seeding or staging cleanup). For inspection only. */
+  readOnly?: boolean;
+}
+
+export interface HealthProblem {
+  kind: 'state' | 'launch-target' | 'reference' | 'persist';
+  message: string;
+}
+
+export interface AppHealth {
+  /** Folder name under Apps/. */
+  id: string;
+  name: string;
+  ok: boolean;
+  problems: HealthProblem[];
 }
 
 export interface AppView {
@@ -93,7 +110,7 @@ export class Engine {
 
   constructor(opts: EngineOptions) {
     this.env = opts.env ?? process.env;
-    this.paths = ensureRoot(opts.root);
+    this.paths = opts.readOnly ? rootPaths(opts.root) : ensureRoot(opts.root);
     this.config = loadConfig(this.paths);
     this.github =
       opts.github ??
@@ -106,7 +123,7 @@ export class Engine {
     this.renameRetryMs = opts.renameRetryMs ?? 250;
     this.catalogCache = loadCatalog(this.paths, this.config);
     this.updates = loadUpdateCache(path.join(this.paths.state, UPDATES_FILE));
-    this.cleanStaging();
+    if (!opts.readOnly) this.cleanStaging();
   }
 
   // ───────────────────────── catalog & state ─────────────────────────
@@ -701,7 +718,66 @@ export class Engine {
 
   // ───────────────────────── health & export ─────────────────────────
 
+  /** Every folder under Apps/ (bar the dot-prefixed scratch ones), including links and junctions to folders. */
+  private healthFolders(): string[] {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(this.paths.apps, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    return entries
+      .filter((d) => !d.name.startsWith('.') && (d.isDirectory() || (d.isSymbolicLink() && !isFile(this.appDir(d.name)))))
+      .map((d) => d.name)
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  /** Read-only per-app check: state file, reference folder, launch target and persist paths. */
+  private appHealth(id: string): AppHealth {
+    const problems: HealthProblem[] = [];
+    let name = id;
+    try {
+      const state = readState(this.appDir(id));
+      if (!state.ok) {
+        problems.push({ kind: 'state', message: state.reason });
+        // A manifest rejected for an escaping persist path should still say so in plain words.
+        const raw = state.raw as { manifest?: { persist?: unknown } } | undefined;
+        problems.push(...persistProblems(this.appDir(id), raw?.manifest?.persist));
+      } else {
+        const { info } = state;
+        const m = info.manifest;
+        name = m.name;
+        const fold = (v: string) => (process.platform === 'win32' ? v.toLowerCase() : v);
+        if (fold(m.id) !== fold(id)) problems.push({ kind: 'state', message: `${STATE_FILE} belongs to package "${m.id}", not to this folder` });
+        // Judge the folder being listed, not wherever the recorded id points.
+        let appRoot: string | null = info.method === 'reference' ? this.resolveAppRoot(info) : this.appDir(id);
+        if (info.method === 'reference') {
+          if (!info.reference) {
+            problems.push({ kind: 'reference', message: 'no reference folder is recorded' });
+            appRoot = null;
+          } else if (!isDirectory(appRoot)) {
+            problems.push({ kind: 'reference', message: `reference folder "${info.reference}" is missing` });
+            appRoot = null;
+          }
+        }
+        if (appRoot) {
+          const l = m.launch;
+          if (l && (l.kind === 'exe' || l.kind === 'static')) {
+            const hit = findByGlob(appRoot, l.path);
+            if (!hit || !isFile(hit)) problems.push({ kind: 'launch-target', message: `launch target "${l.path}" is missing` });
+          }
+          problems.push(...persistProblems(appRoot, m.persist));
+        }
+      }
+    } catch (e) {
+      problems.push({ kind: 'state', message: `could not be checked: ${(e as Error).message}` });
+    }
+    return { id, name, ok: problems.length === 0, problems };
+  }
+
+  /** Strictly read-only: no repairs, no writes, no network. */
   health() {
+    const appResults = this.healthFolders().map((id) => this.appHealth(id));
     const installedViews = this.listApps().filter((a) => a.installed);
     const apps = dirSize(this.paths.apps);
     const data = dirSize(this.paths.data);
@@ -735,6 +811,8 @@ export class Engine {
       platform: process.platform,
       node: process.version,
       installedCount: installedViews.length,
+      healthy: appResults.every((a) => a.ok),
+      apps: appResults,
       bytes: { apps, data, rollback, total: apps + data + dirSize(this.paths.catalog) },
       portable: checks.every((c) => c.ok),
       checks,
@@ -823,4 +901,46 @@ export function findByGlob(dir: string, pattern: string): string | null {
     return null;
   };
   return walk(dir, '');
+}
+
+function isFile(p: string): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isDirectory(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Persist entries that leave the app folder, either by their spelling or through a link/junction. */
+function persistProblems(appRoot: string, persist: unknown): HealthProblem[] {
+  if (!Array.isArray(persist)) return [];
+  const problems: HealthProblem[] = [];
+  for (const rel of persist) {
+    if (typeof rel !== 'string') continue;
+    let escapes: boolean;
+    try {
+      escapes = leavesViaLink(appRoot, resolveInside(appRoot, rel, 'persist'));
+    } catch {
+      escapes = true;
+    }
+    if (escapes) problems.push({ kind: 'persist', message: `persist path "${rel}" escapes the app folder` });
+  }
+  return problems;
+}
+
+/** Follow the deepest existing part of `target` and see whether it really lives under `base`. */
+function leavesViaLink(base: string, target: string): boolean {
+  for (let p = target; p !== path.resolve(base) && p !== path.dirname(p); p = path.dirname(p)) {
+    if (!fs.existsSync(p)) continue;
+    return !isInside(fs.realpathSync.native(base), fs.realpathSync.native(p));
+  }
+  return false;
 }

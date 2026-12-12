@@ -33,15 +33,36 @@ export interface InstalledInfo {
 
 export const STATE_FILE = '.vibekey.json';
 
-export function readInstalled(appDir: string): InstalledInfo | null {
+export type StateRead = { ok: true; info: InstalledInfo } | { ok: false; reason: string; raw?: unknown };
+
+/** Read an app folder's state file, explaining why when it cannot be used. Never writes, never throws. */
+export function readState(appDir: string): StateRead {
+  let text: string;
   try {
-    const raw = JSON.parse(fs.readFileSync(path.join(appDir, STATE_FILE), 'utf8')) as InstalledInfo;
-    const v = validateManifest(raw.manifest);
-    if (!v.ok || !v.manifest || typeof raw.version !== 'string') return null;
-    return { ...raw, manifest: v.manifest };
-  } catch {
-    return null;
+    text = fs.readFileSync(path.join(appDir, STATE_FILE), 'utf8');
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return { ok: false, reason: code === 'ENOENT' ? `${STATE_FILE} is missing` : `${STATE_FILE} cannot be read (${code})` };
   }
+  let raw: InstalledInfo | null;
+  try {
+    raw = JSON.parse(text) as InstalledInfo | null;
+  } catch {
+    return { ok: false, reason: `${STATE_FILE} is corrupt (not valid JSON)` };
+  }
+  const invalid = (why: string): StateRead => ({ ok: false, reason: `${STATE_FILE} is invalid: ${why}`, raw });
+  if (typeof raw !== 'object' || raw === null) return invalid('not an object');
+  const v = validateManifest(raw.manifest);
+  if (!v.ok || !v.manifest) return invalid(v.errors.join('; '));
+  if (raw.id !== v.manifest.id) return invalid('id: does not match the manifest id');
+  if (typeof raw.version !== 'string') return invalid('version: must be a string');
+  if (raw.reference !== undefined && typeof raw.reference !== 'string') return invalid('reference: must be a string');
+  return { ok: true, info: { ...raw, manifest: v.manifest } };
+}
+
+export function readInstalled(appDir: string): InstalledInfo | null {
+  const r = readState(appDir);
+  return r.ok ? r.info : null;
 }
 
 export function writeInstalled(appDir: string, info: InstalledInfo): void {

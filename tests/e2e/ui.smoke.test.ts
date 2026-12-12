@@ -184,6 +184,26 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     await page.close();
   });
 
+  it('lists broken and unreadable installs in the health panel', async () => {
+    fs.mkdirSync(path.join(root, 'Apps', 'leftover-folder'), { recursive: true });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(srv.url);
+    await pw(page.locator('#health-label')).toHaveText('Portable · needs attention');
+    await page.locator('#btn-health').click();
+    await pw(page.locator('#health-body')).toContainText('Broken apps (1)');
+    await pw(page.locator('#health-broken li')).toContainText('leftover-folder');
+    await pw(page.locator('#health-broken li')).toContainText('.vibekey.json is missing');
+    await page.screenshot({ path: path.join(shots, 'health-broken.png') });
+    await page.setViewportSize({ width: 320, height: 800 }); // long paths and reasons must wrap
+    const overflow = await page.locator('#dlg-health').evaluate((d) => d.scrollWidth - d.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+    expect(errors).toEqual([]);
+    await page.close();
+    fs.rmSync(path.join(root, 'Apps', 'leftover-folder'), { recursive: true });
+  });
+
   for (const width of [320, 390]) {
     it(`is usable at phone width ${width}px (no horizontal overflow)`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 800 } });
