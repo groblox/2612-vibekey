@@ -47,7 +47,7 @@ VibeKey/                 <- VIBEKEY_ROOT (auto-detected; override with --root or
 ├─ dist/  src/  ui/      the program itself
 ```
 
-Launched apps receive `VIBEKEY_ROOT`, `VIBEKEY_APP_DIR` and `VIBEKEY_DATA_DIR` so tools that support it can keep their state in `Data/<id>/`. Apps that keep settings inside their own folder (e.g. Flow Launcher's `UserData`) list those paths under `persist` and VibeKey copies them across updates.
+Launched apps receive `VIBEKEY_ROOT`, `VIBEKEY_APP_DIR` and `VIBEKEY_DATA_DIR` so tools that support it can keep their state in `Data/<id>/`. Apps that keep settings inside their own folder (e.g. Flow Launcher's `UserData`) list those paths under `persist` and VibeKey copies them across updates (and, for git installs, rollbacks).
 
 ## CLI
 
@@ -94,7 +94,7 @@ Launch kinds: `exe` (glob resolved inside the app folder; `console: true` opens 
 ## How updates work
 
 - **github-release:** resolve latest release → pick the asset by glob (ambiguity is an error, never a guess) → download → verify size + SHA-256 (GitHub's published digest, or `sha256` pinned in the manifest) → extract into `Apps/.staging/` → move the current install to `Apps/.rollback/<id>/` → move the new one into place. If any step fails, the previous version is restored and staging is deleted.
-- **github-repo:** release-tracked repos are fetched as archives and swapped like releases. Branch-tracked repos with `git` use `git pull --ff-only`; on any failure (non-fast-forward, failing `setup`) the working tree is reset to the commit it started from. `rollback` returns to the previous commit and is itself reversible.
+- **github-repo:** release-tracked repos are fetched as archives and swapped like releases. Branch-tracked repos with `git` fetch and fast-forward (`--ff-only`); on any failure (non-fast-forward, failing `setup`) the checkout returns to the commit it started from. `rollback` returns to the previous commit and is itself reversible. Neither ever discards local work: if tracked files have local changes, or an untracked file would be overwritten, update and rollback refuse, list the files and change nothing. `persist` paths are the exception: they are carried across with your version winning. Tracked files that `setup` itself rewrites (e.g. a lockfile) don't count as your changes unless you edit them afterwards.
 - **Rollback** swaps the two copies, so running it twice goes forward again.
 - If the app is running and Windows holds its files open, the swap fails cleanly and nothing changes.
 

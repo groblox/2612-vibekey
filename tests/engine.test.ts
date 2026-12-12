@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -455,5 +456,173 @@ describe('staging hygiene', () => {
     makeEngine(root, mock);
     expect(fs.existsSync(path.join(staging, 'fresh'))).toBe(true);
     expect(fs.existsSync(path.join(staging, 'stale'))).toBe(false);
+  });
+});
+
+describe('git installs never lose local data (issue #2)', () => {
+  const run = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+
+  /** A real local repo served as `gitBase`, plus an installed app cloned from it. */
+  async function setupSite(over: Record<string, unknown> = {}, extra: Record<string, string> = {}) {
+    const base = tmpDir('vibekey-remote-');
+    const remote = path.join(base, 'acme', 'site');
+    fs.mkdirSync(remote, { recursive: true });
+    const repo = mock.add({ full_name: 'acme/site', releases: [] });
+    const push = (files: Record<string, string>) => {
+      for (const [name, data] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(remote, name)), { recursive: true });
+        fs.writeFileSync(path.join(remote, name), data);
+      }
+      run(remote, 'add', '-A', '-f');
+      run(remote, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'c');
+      const sha = run(remote, 'rev-parse', 'HEAD');
+      repo.commits = { main: sha };
+      return sha;
+    };
+    run(remote, 'init', '-q', '-b', 'main');
+    // setup.js rewrites a tracked file (like npm install and its lockfile) and fails when the commit has fail.flag.
+    const setupJs = "const fs=require('fs');fs.appendFileSync('lock.txt','built\\n');if(fs.existsSync('fail.flag'))process.exit(1);";
+    const v1 = push({ '.gitattributes': '* -text\n', 'index.html': 'v1\n', 'other.txt': 'other v1\n', 'lock.txt': 'lock\n', 'setup.js': setupJs, ...extra });
+    const manifest = { id: 'site', name: 'Site', description: 'd', category: 'AI & Dev', type: 'github-repo', repo: 'acme/site', track: 'branch', method: 'git', launch: { kind: 'static', path: 'index.html' }, ...over };
+    const root = makeRoot([manifest]);
+    const engine = makeEngine(root, mock, { gitBase: `${base}${path.sep}` });
+    await engine.install('site');
+    const app = path.join(root, 'Apps', 'site');
+    const put = (name: string, data: string) => {
+      fs.mkdirSync(path.dirname(path.join(app, name)), { recursive: true });
+      fs.writeFileSync(path.join(app, name), data);
+    };
+    const backups = () => fs.readdirSync(path.join(root, 'Data', 'site')).filter((n) => n.startsWith('.git-backup-'));
+    return { root, engine, app, push, put, v1, backups, head: () => run(app, 'rev-parse', 'HEAD') };
+  }
+  const withSetup = { setup: [{ command: 'node', args: ['setup.js'] }] };
+  const edit = 'MY EDIT\r\nno trailing newline';
+
+  it('refuses to update over a conflicting edit and keeps it byte-for-byte', async () => {
+    const t = await setupSite();
+    t.put('index.html', edit);
+    t.push({ 'index.html': 'v2\n' });
+    await expect(t.engine.update('site')).rejects.toThrow(/Tracked files with local changes:\n {2}index\.html/);
+    expect(read(t.app, 'index.html')).toBe(edit);
+    expect(t.head()).toBe(t.v1);
+    expect(t.engine.getInstalled('site')?.source?.commit).toBe(t.v1);
+    // staged edits are protected too
+    run(t.app, 'add', 'index.html');
+    await expect(t.engine.update('site')).rejects.toThrow(/index\.html/);
+    expect(read(t.app, 'index.html')).toBe(edit);
+  });
+
+  it('a non-conflicting edit survives an update whose setup would fail', async () => {
+    const t = await setupSite(withSetup);
+    t.put('other.txt', edit);
+    t.put('notes/mine.txt', 'untracked');
+    t.push({ 'index.html': 'v2\n', 'fail.flag': 'x' });
+    await expect(t.engine.update('site')).rejects.toThrow(/Refusing to update[\s\S]*other\.txt/);
+    expect(read(t.app, 'other.txt')).toBe(edit);
+    expect(read(t.app, 'notes', 'mine.txt')).toBe('untracked');
+    expect(t.head()).toBe(t.v1);
+  });
+
+  it('a failed setup returns to the previous commit and keeps persisted edits and untracked files', async () => {
+    const t = await setupSite({ ...withSetup, persist: ['other.txt'] });
+    t.put('other.txt', edit);
+    t.put('notes/mine.txt', 'untracked');
+    const lockBefore = read(t.app, 'lock.txt');
+    t.push({ 'index.html': 'v2\n', 'other.txt': 'other v2\n', 'fail.flag': 'x' });
+    await expect(t.engine.update('site')).rejects.toThrow(/Update failed and was rolled back to/);
+    expect(t.head()).toBe(t.v1);
+    expect(read(t.app, 'index.html')).toBe('v1\n');
+    expect(read(t.app, 'other.txt')).toBe(edit);
+    expect(read(t.app, 'notes', 'mine.txt')).toBe('untracked');
+    expect(read(t.app, 'lock.txt')).toBe(lockBefore);
+    expect(fs.existsSync(path.join(t.app, 'fail.flag'))).toBe(false);
+    expect(t.backups()).toEqual([]);
+  });
+
+  it('a failed update does not resurrect a persisted file the user had deleted', async () => {
+    const t = await setupSite({ ...withSetup, persist: ['other.txt'] });
+    fs.rmSync(path.join(t.app, 'other.txt'));
+    t.push({ 'fail.flag': 'x' });
+    await expect(t.engine.update('site')).rejects.toThrow(/rolled back/);
+    expect(fs.existsSync(path.join(t.app, 'other.txt'))).toBe(false);
+    expect(t.head()).toBe(t.v1);
+  });
+
+  it('a failed pull (diverged history) leaves the local commit and files alone', async () => {
+    const t = await setupSite({ persist: ['other.txt'] });
+    t.put('index.html', 'my commit\n');
+    run(t.app, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qam', 'mine');
+    const mine = t.head();
+    t.put('other.txt', edit);
+    t.push({ 'index.html': 'v2\n' });
+    await expect(t.engine.update('site')).rejects.toThrow(/Update failed/);
+    expect(t.head()).toBe(mine);
+    expect(read(t.app, 'index.html')).toBe('my commit\n');
+    expect(read(t.app, 'other.txt')).toBe(edit);
+  });
+
+  it('does not overwrite an untracked or ignored file that the new commit starts tracking', async () => {
+    const t = await setupSite({}, { '.gitignore': 'local.env\n' });
+    t.put('local.env', edit);
+    t.push({ 'local.env': 'upstream\n' });
+    await expect(t.engine.update('site')).rejects.toThrow(/would be overwritten:\n {2}local\.env/);
+    expect(read(t.app, 'local.env')).toBe(edit);
+    expect(t.head()).toBe(t.v1);
+  });
+
+  it('rollback refuses on a dirty tree and keeps the edit', async () => {
+    const t = await setupSite();
+    const v2 = t.push({ 'index.html': 'v2\n' });
+    await t.engine.update('site');
+    t.put('other.txt', edit); // identical in both commits
+    await expect(t.engine.rollback('site')).rejects.toThrow(/Refusing to roll back[\s\S]*other\.txt/);
+    t.put('other.txt', 'other v1\n');
+    t.put('index.html', edit); // differs between the commits
+    await expect(t.engine.rollback('site')).rejects.toThrow(/Refusing to roll back[\s\S]*index\.html/);
+    expect(read(t.app, 'index.html')).toBe(edit);
+    expect(t.head()).toBe(v2);
+  });
+
+  it('persisted paths, tracked or not, survive update and rollback', async () => {
+    const t = await setupSite({ persist: ['cfg', 'later.json'] }, { 'cfg/settings.json': 'default\n', 'cfg/untouched.json': 'u1\n' });
+    t.put('cfg/settings.json', edit);
+    t.put('cfg/mine.db', 'untracked');
+    t.put('later.json', 'created by the app');
+    const expectKept = () => {
+      expect(read(t.app, 'cfg', 'settings.json')).toBe(edit);
+      expect(read(t.app, 'cfg', 'untouched.json')).toBe('u1\n');
+      expect(read(t.app, 'cfg', 'mine.db')).toBe('untracked');
+      expect(read(t.app, 'later.json')).toBe('created by the app');
+      expect(t.backups()).toEqual([]);
+    };
+    const v2 = t.push({ 'index.html': 'v2\n', 'cfg/settings.json': 'default v2\n', 'cfg/untouched.json': 'u2\n', 'later.json': 'upstream\n' });
+    expect((await t.engine.update('site')).action).toBe('update');
+    expect(t.head()).toBe(v2);
+    expect(read(t.app, 'index.html')).toBe('v2\n');
+    expectKept();
+    await t.engine.rollback('site');
+    expect(t.head()).toBe(t.v1);
+    expect(read(t.app, 'index.html')).toBe('v1\n');
+    expectKept();
+    await t.engine.rollback('site');
+    expect(t.head()).toBe(v2);
+    expectKept();
+  });
+
+  it('files rewritten by setup do not block update or rollback, until the user edits them', async () => {
+    const t = await setupSite(withSetup);
+    expect(read(t.app, 'lock.txt')).toBe('lock\nbuilt\n');
+    t.push({ 'lock.txt': 'lock v2\n' });
+    await t.engine.update('site');
+    expect(read(t.app, 'lock.txt')).toBe('lock v2\nbuilt\n');
+    await t.engine.rollback('site');
+    expect(read(t.app, 'lock.txt')).toBe('lock\n');
+    await t.engine.rollback('site');
+    t.push({ 'index.html': 'v3\n' });
+    await t.engine.update('site');
+    t.put('lock.txt', edit);
+    t.push({ 'index.html': 'v4\n' });
+    await expect(t.engine.update('site')).rejects.toThrow(/lock\.txt/);
+    expect(read(t.app, 'lock.txt')).toBe(edit);
   });
 });
