@@ -1,18 +1,40 @@
 name: CI
 
+# The repository is private, so these runs use up a small monthly allowance, and GitHub counts a Windows minute
+# twice and a Mac minute ten times. Nothing starts by itself except for a release (a v* tag). Run the tests on
+# your own computer, and start one of these by hand only for what that cannot show.
 on:
   push:
-    branches: [main]
     tags: ['v*']
-  pull_request:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: What to run
+        type: choice
+        options: [tests, installs, downloads]
+        default: tests
+      os:
+        description: Where (tests and installs)
+        type: choice
+        options: [macos-latest, macos-15-intel, windows-latest, ubuntu-latest]
+        default: macos-latest
+      apps:
+        description: Only these apps, for installs (ids with spaces between; empty for all)
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.what }}-${{ inputs.os }}
+  cancel-in-progress: true
 
 jobs:
   check:
+    if: github.event_name == 'push' || inputs.what == 'tests'
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'push' && '["windows-latest", "macos-latest"]' || format('["{0}"]', inputs.os)) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,14 +47,11 @@ jobs:
       - run: npm run build
       - run: npm test
 
-  # Real downloads of every starter entry, so a Mac or Windows build that stops installing is caught.
+  # Real downloads of every starter entry, or of the named ones, so a build that stops installing is caught.
   install-smoke:
-    if: github.event_name == 'pull_request'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, macos-15-intel, windows-latest]
-    runs-on: ${{ matrix.os }}
+    if: inputs.what == 'installs'
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,12 +59,15 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run test:install
+      - run: npm run test:install -- $APPS
+        shell: bash
         env:
+          APPS: ${{ inputs.apps }}
           GITHUB_TOKEN: ${{ github.token }}
 
-  # The two downloads people get. Each pull request leaves them under "Artifacts"; a v* tag puts them in a release.
+  # The two downloads people get. Started by hand they are left under "Artifacts"; a v* tag puts them in a release.
   package:
+    if: github.event_name == 'push' || inputs.what == 'downloads'
     strategy:
       fail-fast: false
       matrix:
@@ -53,6 +75,7 @@ jobs:
           - { os: windows-latest, zip: VibeKey-Windows.zip }
           - { os: macos-latest, zip: VibeKey-Mac.zip }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -69,11 +92,13 @@ jobs:
           name: ${{ matrix.zip }}
           path: release/${{ matrix.zip }}
           compression-level: 0
+          retention-days: 3
 
   # The Mac program is built on an Apple processor; this runs the same file on an Intel one.
   package-intel:
     needs: package
     runs-on: macos-15-intel
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
