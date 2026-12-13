@@ -1,0 +1,137 @@
+# Architecture
+
+How VibeKey is put together. For the manifest format see [MANIFESTS.md](MANIFESTS.md); for the state of the project see [HANDOFF.md](../HANDOFF.md).
+
+## Shape
+
+```
+ui/ (vanilla JS)  ──HTTP──▶  src/server/server.ts ─┐
+                                                   ├─▶ src/core/engine.ts ─▶ disk, GitHub, downloads
+src/cli.ts ────────────────────────────────────────┘          │
+                                                   src/core/launch.ts ─▶ processes, browser
+```
+
+The server and the CLI are thin front ends over one `Engine`. All state is files under the root; there is no database and no daemon.
+
+| File | Responsibility |
+|---|---|
+| `core/engine.ts` | Catalog view, install, update, rollback, remove, health, profile export/import |
+| `core/manifest.ts` | Manifest types, validation, per-platform merge, `{placeholder}` expansion |
+| `core/catalog.ts` | Loads `Catalog/*.json` and `Catalog/user/*.json` |
+| `core/launch.ts` | Starts programs, terminals, browser pages |
+| `core/github.ts` | API client with ETag cache, token handling, downloads |
+| `core/extract.ts` | zip, tar (gz, bz2), dmg, msi, gzip; all the archive safety rules |
+| `core/paths.ts` | Root detection, folder layout, path safety |
+| `core/gitguard.ts` | Keeps local edits safe on git update and rollback |
+| `core/inspect.ts` | "Add from GitHub": guesses a manifest from a repository |
+| `core/staticserve.ts` | Static file serving and the per-app localhost servers |
+| `core/state.ts` | `.vibekey.json` and the update cache |
+| `core/config.ts` | `config.json` |
+| `core/proc.ts` | Process helpers |
+| `core/glob.ts` | Asset-name and file globbing |
+| `core/installer.ts`, `core/contain.ts` | The `github-installer` type: running a vendor's script inside the root. No shipped entry uses it |
+
+## The root
+
+`--root`, else `VIBEKEY_ROOT`, else the program folder. `ensureRoot` creates the folders and copies bundled `Catalog/*.json` files that are not already there.
+
+Installed programs are specific to an OS and CPU, so there is one apps folder for each: `Apps/`, `Apps-mac/`, `Apps-mac-intel/`. `Data/`, `Catalog/` and `config.json` are shared.
+
+## Catalog
+
+Each `Catalog/*.json` is `{ name, description, entries: [manifest] }` and can be switched on or off; names starting `examples-` are off unless enabled. `Catalog/user/*.json` holds one manifest each and overrides a catalog entry with the same id. An invalid entry is reported and skipped, never fatal. `forPlatform` merges the right `platforms` override and drops entries with no build for this system.
+
+An installed app keeps a copy of its manifest in `.vibekey.json`, so it can still be launched if the catalog changes.
+
+## Install pipeline
+
+1. **Resolve** the version (table below).
+2. **Build** into `Apps/.staging/<id>-<random>/`: download, verify size and SHA-256 (size only, with a warning, if no checksum is published or pinned), unpack, or fetch the repository and run `setup`.
+3. Copy `persist` paths from the current install into the new one.
+4. Write `.vibekey.json`.
+5. **Swap**: the current folder moves to `Apps/.rollback/<id>/`, the new one takes its place. A failure restores the old one. Renames are retried, because Windows scanners briefly hold files.
+
+Operations on one app are serialized within a process. Staging folders older than an hour are removed at start-up.
+
+| Type | Version | "Update available" when |
+|---|---|---|
+| `github-release` | latest release tag | the tag differs |
+| `github-release` with `buildTagAsset` | tag of the latest stable release; files come from the build it names | the stable tag differs |
+| `github-repo`, releases | release tag | the tag differs |
+| `github-repo`, branch | `branch@sha7` | the commit differs |
+| `download` | `version` in the manifest | the **catalog's** version differs from the installed one |
+| `github-installer` | release tag | the tag differs |
+| `local-app` | n/a | never |
+
+Unpacking depends on the file name: `.zip`, `.tar`, `.tar.gz`; `.dmg` (Mac only); `.tar.bz2` (Mac only, via `/usr/bin/bunzip2`); `.msi` (Windows only, `msiexec /a`, which lays out files and registers nothing); anything that is not an archive is copied as a single executable.
+
+**Rollback** swaps the current and `.rollback` folders, so running it again goes forward. For git installs it moves to the previous commit instead.
+
+**Remove** deletes the app and its rollback copy and keeps `Data/<id>/` unless purging. It does not preserve `persist` paths.
+
+## Git installs
+
+`gitguard.ts` holds the rule: **local edits are never discarded**. Update is fetch plus fast-forward; a modified tracked file, or an untracked file that would be overwritten, makes update and rollback refuse and list the files. `persist` paths are carried across. `git reset --hard` is never used. If `setup` fails, the checkout returns to where it was.
+
+## Launching
+
+| `launch.kind` | Behaviour |
+|---|---|
+| `exe` | Find the file by glob in the app folder and start it. `console: true` opens a terminal that stays open. `.app` bundles go through `open` |
+| `command` | A bare command such as `npm`, run in the app folder |
+| `static` | Served at `/app/<id>/` under a `sandbox` CSP, or with `isolated: true` on its own port |
+| `url` | Open in the browser |
+
+- With `openUrl`, a page that already answers is just opened, so a second server is not started. Otherwise VibeKey starts the program and opens the page when it answers.
+- The environment is the launcher's own, plus `VIBEKEY_*`, plus the manifest's `env`.
+- `workdir: "data"` starts the program in `Data/<id>/`, and an argument such as `*.zim` becomes the matching file names.
+- On a Mac, console programs run through a generated `Data/<id>/launch.command`, because Terminal does not inherit the environment. Only variables that differ from the launcher's are written into it, so tokens are not saved.
+- On Windows, console programs run via `start … cmd /k`, which also raises the administrator prompt for programs that ask for it. That window keeps the app folder busy until it is closed.
+
+Ports: launcher 4490; isolated static apps 4600–4899 (stable per app, so browser storage persists); Kiwix 8791, llama.cpp 8792, Jardin 8793.
+
+## HTTP API
+
+Served by `server.ts`. Every `POST` needs the header `X-VibeKey: 1`.
+
+| Method | Path | Does |
+|---|---|---|
+| GET | `/api/ping` | Identify the server |
+| GET | `/api/state` | Apps, categories, catalogs, last check |
+| GET | `/api/health` | Health report |
+| GET | `/api/export` | Profile download |
+| GET | `/api/jobs/<id>` | Progress of a job |
+| POST | `/api/install/<id>`, `/api/update/<id>`, `/api/update-all` | Start a job |
+| POST | `/api/rollback/<id>`, `/api/remove/<id>` | `remove` accepts `{purgeData}` |
+| POST | `/api/launch/<id>`, `/api/open-folder/<id>` | |
+| POST | `/api/check-updates` | `{catalog}` |
+| POST | `/api/pin/<id>` | `{pinned}` |
+| POST | `/api/catalogs` | `{name, enabled}` |
+| POST | `/api/inspect`, `/api/add` | Add from GitHub |
+
+Jobs are held in memory, the newest 100.
+
+## Security model
+
+- **Network:** bound to loopback. The `Host` header is checked (DNS rebinding); changes need the custom header and a same-origin `Origin` (CSRF); the UI has a strict CSP.
+- **Hosted apps** are untrusted: sandboxed on the launcher's origin, or given their own origin on another port.
+- **Archives** are validated before anything is written: traversal, absolute paths, drive letters, NTFS streams, reserved names, duplicates, symlinks (Mac allows relative ones that stay inside), at most 200,000 entries and 8 GB.
+- **Manifests:** paths are relative and contained; commands are bare names; arguments cannot contain `" % newline` or backticks; `env` cannot set `PATH`, the profile and temp variables, `NODE_OPTIONS`, `LD_*`, `DYLD_*` or `VIBEKEY_*`.
+- **Token:** sent only to the API origin (`api.github.com` unless overridden) and never written to disk.
+- **Not covered:** installed programs and `setup` steps run with the user's permissions.
+
+## UI
+
+`ui/index.html`, `app.js`, `style.css`, `theme.js`. No framework and no build step. `app.js` fetches `/api/state` and re-renders. The theme choice is kept in browser storage.
+
+## Tests
+
+| Where | What |
+|---|---|
+| `tests/*.test.ts` | Engine, extraction, manifests, server, CLI, launching. GitHub is faked by `tests/helpers/mockgithub.ts`; roots are temporary |
+| `tests/e2e/` | Playwright drives the real UI with the shipped catalogs |
+| `tests/live/` | Read-only checks against the real sources; `npm run test:live` only |
+| `tests/assets.test.ts` | Asset patterns against a saved snapshot of real release file names |
+| `scripts/smoke-install.mjs` | Real installs; run by CI on pull requests |
+
+CI (`.github/workflows/ci.yml`): `check` on Windows, Ubuntu and macOS for pushes to `main` and pull requests; `install-smoke` on Apple Silicon, Intel Mac and Windows for pull requests only.

@@ -1,205 +1,321 @@
 # VibeKey
 
-A LiberKey-inspired **portable launcher and GitHub auto-updating package hub** for vibe-coded apps, indie tools and open-source projects.
+A **portable launcher and self-updating app collection** for Windows and macOS, inspired by LiberKey. One folder holds the launcher, the programs it installs and your data. It downloads tools from their official releases, keeps them up to date, and can carry a kit of them for when the power or internet is out.
 
-- **100% portable.** Everything lives in one folder (`Apps/`, `Data/`, `Catalog/`, `config.json`). Paths are relative and VibeKey writes nothing to the Windows Registry or system folders. Copy the folder to a USB stick or external SSD and it keeps working.
-- **Windows and macOS.** One drive serves both: each OS downloads its own builds into its own folder and shares your catalog, settings and `Data/`.
-- **Auto-updating from GitHub.** Releases (`.zip`, `.tar.gz`, `.dmg`, `.msi` on Windows, or a single executable) and repositories (`git pull --ff-only` or archive replace) with SHA-256 verification, atomic swap and one-step rollback.
-- **Compact launcher UI.** Dark-first, categories, instant `/` search, favorites, Installed / Discover / Updates views, one-click Launch / Install / Update / Open Folder / Rollback / Uninstall, and a **+ Add from GitHub** wizard.
-- **Full CLI** (`vibekey`) for headless and scripted use.
-- **Minimal dependencies.** Node.js + TypeScript, one runtime dependency (`yauzl`, for safe zip reading), zero-build vanilla-JS UI.
+- **One folder.** Programs, data, catalog and settings all live under it. Copy it to a USB stick or external SSD and take it with you.
+- **Windows and macOS.** One drive serves both. Each system downloads its own builds into its own folder and shares your settings and `Data/`.
+- **Updates from the source.** Releases and repositories come from GitHub (and two projects' own sites). New versions are swapped in atomically, with one-step rollback.
+- **Launcher and command line.** A browser-based launcher, and a `vibekey` CLI that does the same things.
+- **Small.** Node.js and TypeScript, one runtime dependency (`yauzl`, for reading zip files), and a UI with no build step.
 
-## Quick start (Windows)
+**Contents:** [Set up](#set-up) · [Get ready for an outage](#get-ready-for-an-outage) · [Using the launcher](#using-the-launcher) · [What's in the catalog](#whats-in-the-catalog) · [Tool guides](#tool-guides) · [Add your own apps](#add-your-own-apps) · [Folders, settings and updates](#folders-settings-and-updates) · [Command line](#command-line) · [Troubleshooting](#troubleshooting) · [Limits](#limits)
 
-Requires Node.js 20+ (or drop a portable Node into `Runtime\node\` and the folder needs nothing installed).
+Other documents: [HANDOFF.md](HANDOFF.md) (state of the project), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MANIFESTS.md](docs/MANIFESTS.md).
+
+## Set up
+
+### What you need
+
+- **Windows** 10 or 11 (64-bit), or **macOS** on Apple Silicon or Intel.
+- **Node.js 20.11 or newer**, installed normally or unzipped into the VibeKey folder (see below). Jardin needs 22.18 and the thermal printer tool 22.13.
+- **Internet** for the first build and for installing tools.
+- **git** (optional). Without it, repository packages are downloaded as archives.
+- A **GitHub sign-in** (optional). GitHub allows 60 anonymous requests an hour; run `gh auth login`, or set `GITHUB_TOKEN`, to raise that. Private repositories need it.
+
+### Windows
 
 ```bat
 git clone https://github.com/groblox/2612-vibekey
 cd 2612-vibekey
-npm install
-VibeKey.cmd              :: builds on first run, then opens the launcher at http://127.0.0.1:4490
+VibeKey.cmd
 ```
 
-The UI opens in an app-mode Edge/Chrome window (falls back to your default browser). Other ways in:
+The first run downloads the packages it needs, builds, and opens the launcher at `http://127.0.0.1:4490` in an app-style Edge or Chrome window. You can also double-click `VibeKey.cmd`. Keep its console window open while you use the launcher; `Ctrl+C` there stops it.
 
-```bat
-npm start                          :: build + start the UI
-VibeKey.cmd list                   :: any CLI command works through the launcher script
-node dist/cli.js ui --port 4500    :: pick a port (also: "port" in config.json)
-```
+`VibeKey.cmd` also runs any command, for example `VibeKey.cmd list`.
 
-Set `GITHUB_TOKEN` (or run `gh auth login`) to lift GitHub's 60 requests/hour anonymous limit. Update checks use ETag revalidation, so repeat checks are nearly free either way. The token is read at runtime, sent only to `api.github.com`, and never written to disk.
-
-## Quick start (macOS)
-
-Requires Node.js 20+ (or unzip the macOS Node build into `Runtime/node-mac/`).
+### macOS
 
 ```sh
 git clone https://github.com/groblox/2612-vibekey
 cd 2612-vibekey
-./VibeKey.command          # builds on first run, then opens the launcher
+./VibeKey.command
 ```
 
-Or double-click `VibeKey.command` in Finder. Command-line tools open in Terminal. If you download the repo as a ZIP instead of cloning it, macOS will ask you to allow the script the first time.
+Or double-click `VibeKey.command` in Finder. Command-line tools open in Terminal. If you downloaded a ZIP instead of cloning, macOS asks you to allow the script the first time.
 
-Format a shared drive as **exFAT** so both systems can write to it. Some Mac apps contain symbolic links, which exFAT may not hold; if one fails to install there, keep the folder on a Mac-formatted disk.
+To share one drive between Windows and Mac, format it **exFAT**. Some Mac apps contain symbolic links that exFAT may not hold; if one fails to install, keep the folder on a Mac-formatted disk.
 
-## Power-outage kit
+### A folder that needs nothing installed
 
-Install these **while you still have internet and power** — on each OS you plan to use. Open **Power Kit** in the launcher's sidebar to install them all with one button and see what each still needs before it works offline.
+Unzip a portable Node.js build into the VibeKey folder and the launchers use it first:
 
-| Need | Tools |
+| System | Where | Result |
+|---|---|---|
+| Windows | `Runtime\node\` | `Runtime\node\node.exe` exists |
+| macOS | `Runtime/node-mac/` | `Runtime/node-mac/bin/node` exists |
+
+Then run VibeKey once while online, so that `node_modules/` and `dist/` exist in the folder. After that it starts with no internet and nothing installed on the computer.
+
+## Get ready for an outage
+
+Do this **while you still have power and internet**, on **each operating system** you plan to use.
+
+1. Start VibeKey and open **Power Kit** in the sidebar.
+2. Press **Install all**, or install the tools you want one by one. Each card shows what it still needs.
+3. Download the content that is not part of any program:
+   - **Maps and references** (`.zim` files) into `Data/kiwix/`. See [Offline maps](#offline-maps-and-reference-kiwix).
+   - **AI models** (`.gguf` files) into `Data/llama-cpp/`. See [Local AI](#local-ai-llamacpp).
+   - **Books and manuals** into calibre.
+   - **Firmware** for any radio or board you might need to flash.
+4. Finish the one-off steps in [What's in the catalog](#whats-in-the-catalog): Java, `uv`, Arduino board packages and so on.
+5. **Disconnect the network and launch each tool once.** This is the only real proof it works offline.
+
+Also keep in mind that a laptop and a small battery or power station go much further than a desktop with a large graphics card.
+
+## Using the launcher
+
+**Sidebar views:** *Favorites* (starred tools), *Installed*, *Discover Catalog* (everything available on this system), *Power Kit* and *Updates*. Below them are the categories.
+
+**Top bar:** search (press `/`), the light/dark switch, **Check updates** and **+ Add from GitHub**.
+
+**On each card:**
+
+| Button | What it does |
 |---|---|
-| Offline maps and reference | Kiwix |
-| Books and manuals | calibre |
-| Search a pile of PDFs | dnGrep (Windows) · ripgrep-all (macOS) |
-| Damaged or formatted drives | PhotoRec, TestDisk |
-| Local AI | llama.cpp |
-| Network | Trippy, gping, Angry IP Scanner |
-| Microcontrollers | Arduino IDE, esptool |
-| Off-grid radio | Meshtastic Web, MeshCore Open, MeshCore CLI |
-| Your own tools | Jardin, Thermal Printer (Windows) |
+| Install | Download, verify and unpack the latest version |
+| Launch | Start it. Web tools open in your browser; command-line tools open a terminal |
+| Update | Shown when a newer version is available |
+| Open Folder | Show the installed files |
+| More → Roll back | Return to the previous version |
+| More → Uninstall | Remove the program and keep `Data/<id>/` |
+| ★ | Add to Favorites |
 
-Some need one more step before they work offline:
+**Check updates** looks at the whole catalog. Nothing updates by itself.
 
-- **ripgrep-all** reads PDFs with `pdftotext`: `brew install poppler`.
-- **llama.cpp** needs a model downloaded before it is any use. See below.
-- **Arduino IDE** stores board packages and libraries in your user folder, not on the drive.
-- **MeshCore CLI** (and GPStitch) need [`uv`](https://docs.astral.sh/uv/); launch once so it can fetch Python packages.
-- **Angry IP Scanner** on Windows needs Java.
-- **Meshtastic Web** needs Chrome or Edge for USB and Bluetooth.
-- **Kiwix** needs maps or books downloaded first. See below.
-- **Jardin** and **Thermal Printer** need [Node.js](https://nodejs.org/) 22.18 or newer on the computer.
+**Portable health** (bottom of the sidebar) shows disk use, lists broken installs, turns catalogs on and off, and exports your profile (favorites, catalog choices and your own added apps).
 
-### Offline maps
+## What's in the catalog
 
-Download `.zim` files into `Data/kiwix/`, then press **Launch**: Kiwix serves everything in that folder at `http://127.0.0.1:8791` in your browser. Country maps are the `maps_en_*` files at [download.kiwix.org/zim/maps](https://download.kiwix.org/zim/maps/); Wikipedia, medical and repair references are at [library.kiwix.org](https://library.kiwix.org/). After adding files, close the server window and launch again.
+**W** = Windows, **M** = macOS. "Kit" tools appear in Power Kit.
 
-VibeKey uses Kiwix's server rather than its desktop reader because the reader cannot display the current map files.
+### Power kit
 
-### Recovering a damaged drive
+| Need | Tool | OS | What to do before going offline |
+|---|---|---|---|
+| Offline maps, reference | [Kiwix](https://kiwix.org) | W M | Download `.zim` files |
+| Books and manuals | [calibre](https://calibre-ebook.com) | W M | Add your books |
+| Search many PDFs | [dnGrep](https://github.com/dnGrep/dnGrep) | W | Nothing |
+| Search many PDFs | [ripgrep-all](https://github.com/phiresky/ripgrep-all) | M | `brew install poppler` |
+| Recover files | [PhotoRec](https://www.cgsecurity.org/wiki/PhotoRec) | W M | Nothing (Mac: Rosetta) |
+| Repair partitions | [TestDisk](https://www.cgsecurity.org/wiki/TestDisk) | W M | Nothing (Mac: Rosetta) |
+| Local AI chat | [llama.cpp](https://github.com/ggml-org/llama.cpp) | W M | Download a model |
+| Trace a broken link | [Trippy](https://github.com/fujiapple852/trippy) | W M | Nothing; usually needs administrator rights |
+| Watch a connection | [gping](https://github.com/orf/gping) | W M | Nothing |
+| Scan the local network | [Angry IP Scanner](https://github.com/angryip/ipscan) | W M | Windows: install Java |
+| Program boards | [Arduino IDE](https://github.com/arduino/arduino-ide) | W M | Install board packages and libraries (they stay on the computer, not the drive) |
+| Flash ESP32 / ESP8266 | [esptool](https://github.com/espressif/esptool) | W M | Keep firmware files |
+| MeshCore radios | [MeshCore Open](https://github.com/zjs81/meshcore-open) | W M | Pair and test your radio |
+| MeshCore from a terminal | [MeshCore CLI](https://github.com/meshcore-dev/meshcore-cli) | W M | Install [`uv`](https://docs.astral.sh/uv/) and launch once |
+| Meshtastic radios | [Meshtastic Web](https://github.com/meshtastic/web) | W M | Use Chrome or Edge for USB and Bluetooth |
 
-Use **PhotoRec** first to copy files off; it only reads the damaged drive. Save them to a **different** drive. **TestDisk** repairs partitions and boot sectors, which writes to the disk, so run it after you have what you can. Both ask for administrator rights on Windows; on a Mac they offer `sudo`, and Apple Silicon needs Rosetta. A drive that clicks or drops out is failing physically: stop and get it imaged or professionally recovered.
+### Your own tools ("My tools", also in Power Kit)
 
-### Local AI
+| Tool | OS | Notes |
+|---|---|---|
+| Jardin | W M | Garden planner. Needs Node.js 22.18. Planning works offline; Home Assistant features need your home network |
+| Thermal Printer | W | `tprint` command and MCP server for an EPSON TM-T20II. Private repository, so sign in with `gh` first |
 
-Save one or more `.gguf` model files into `Data/llama-cpp/` while you are online ([models on Hugging Face](https://huggingface.co/models?library=gguf)), then press **Launch**. llama.cpp opens a chat page at `http://127.0.0.1:8792` and lets you pick a model there. After adding a file, close the server window and launch again.
+### General tools
 
-- A model has to fit in memory. A file of a few GB suits most computers; a graphics card with enough memory makes it much faster.
+| Tool | OS | What it is |
+|---|---|---|
+| ripgrep, fd | W M | Fast text and file search |
+| jq | W M | JSON processor |
+| bottom | W M | System monitor |
+| yt-dlp | W M | Video and audio downloader |
+| FFmpeg | W M | Audio and video conversion |
+| mpv | W M | Media player |
+| LocalSend | W M | Send files to nearby devices without internet |
+| DOSBox Staging | W M | Run DOS programs and games |
+| Pixelorama | W M | Pixel art editor |
+| Flow Launcher | W | Keyboard app launcher |
+| GPStitch | W M | GPS overlays for video (needs `uv`) |
+
+A second catalog, `examples-ben-vibe`, holds templates for running local project folders. It is off by default.
+
+## Tool guides
+
+### Offline maps and reference (Kiwix)
+
+Save `.zim` files into `Data/kiwix/`, then press **Launch**. Kiwix serves every file in that folder at `http://127.0.0.1:8791`.
+
+- **Maps:** the `maps_en_*` files at [download.kiwix.org/zim/maps](https://download.kiwix.org/zim/maps/), one per country. Small countries are around 100 MB; large ones are many times that.
+- **Wikipedia, medical and repair references:** [library.kiwix.org](https://library.kiwix.org/).
+- After adding files, close the server window and launch again.
+
+VibeKey uses Kiwix's server, not its desktop reader, because the reader cannot display the current map files. These maps are for looking things up; they do not give turn-by-turn directions.
+
+### Local AI (llama.cpp)
+
+Save one or more `.gguf` model files into `Data/llama-cpp/` ([models on Hugging Face](https://huggingface.co/models?library=gguf)), then press **Launch**. A chat page opens at `http://127.0.0.1:8792`; pick a model there.
+
+- A model has to fit in memory. A file of a few GB suits most computers. A graphics card with enough memory makes it much faster.
 - The Windows build uses Vulkan, so it works with NVIDIA, AMD and Intel graphics, or the processor alone.
-- Your browser keeps the chat history, so it does not travel with the drive.
+- The program is small (about 110 MB on Windows). Models are the large part.
+- **Your browser keeps the chat history**, so it does not travel with the drive.
+- Small models get facts wrong. Check anything that matters against a reference in Kiwix or your manuals.
 
-## Folder layout
+### Recovering a damaged drive (PhotoRec, TestDisk)
+
+1. **Stop using the drive.** Anything written to it can destroy what you want back.
+2. Run **PhotoRec** first. It only reads the damaged drive. Save the recovered files to a **different** drive with enough space.
+3. Run **TestDisk** only after you have what you can. It repairs partition tables and boot sectors, which **writes to the disk**.
+
+Both ask for administrator rights on Windows. On a Mac they offer `sudo`, and Apple Silicon needs Rosetta. Read the [official guides](https://www.cgsecurity.org/wiki/Main_Page) before changing anything.
+
+A drive that clicks, disappears or takes minutes to respond is failing physically. Software makes that worse; get it imaged or professionally recovered.
+
+### Books and manuals (calibre)
+
+calibre keeps its library in `Data/calibre/library/` and its settings in `Data/calibre/config/`. A calibre you already have installed is separate and is not changed. On first launch it may show its setup wizard; keep the suggested library folder.
+
+### Jardin and the thermal printer
+
+Both install from their `main` branch and run their setup with `npm`.
+
+- **Jardin** opens at `http://127.0.0.1:8793` with a sample garden. Its data is in `Data/jardin/garden/`, separate from any other copy of Jardin you run.
+- **Thermal Printer:** **Launch** shows the printer's status. It does not register the MCP server with any assistant.
+
+## Add your own apps
+
+**From GitHub:** press **+ Add from GitHub**, paste `owner/repo` or a URL, and press **Inspect**. VibeKey looks at the releases and files, proposes a manifest and warns about guesses. Read it, especially any setup commands, which run on your computer with your permissions. Then save or install. Saved entries go to `Catalog/user/`.
+
+From the command line: `VibeKey.cmd add-github owner/repo --save --install`.
+
+**By hand:** write a manifest into `Catalog/user/<id>.json`, or add a catalog file of your own as `Catalog/<name>.json`. A local folder can be an app too. See [docs/MANIFESTS.md](docs/MANIFESTS.md).
+
+## Folders, settings and updates
 
 ```
-VibeKey/                 <- VIBEKEY_ROOT (auto-detected; override with --root or the VIBEKEY_ROOT env var)
-├─ VibeKey.cmd           launcher (Windows)
-├─ VibeKey.command       launcher (macOS)
-├─ config.json           port, pinned apps, catalog toggles  (created on first run)
+VibeKey/
+├─ VibeKey.cmd / VibeKey.command   launchers
+├─ config.json                     settings (created on first run)
 ├─ Catalog/
-│  ├─ starter.json            27 verified open-source projects
-│  ├─ mine.json               your own tools
-│  ├─ examples-ben-vibe.json  templates for local vibe-coded projects (off by default)
-│  └─ user/                   manifests saved from "Add from GitHub"
-├─ Apps/<id>/            installed apps          (.vibekey.json records version + provenance)
-│  ├─ .rollback/<id>/    previous version, kept during/after an update
-│  └─ .staging/          scratch space, cleaned on start
-├─ Apps-mac/             the same, for Apple Silicon Macs (Apps-mac-intel/ for Intel)
-├─ Data/<id>/            YOUR data for each app — never touched by update/rollback/uninstall
-│  └─ .vibekey/          update-check cache, GitHub ETag cache
-├─ dist/  src/  ui/      the program itself
+│  ├─ starter.json                 the public tools
+│  ├─ mine.json                    your own tools
+│  ├─ examples-ben-vibe.json       local-folder templates (off by default)
+│  └─ user/                        apps added from GitHub
+├─ Apps/<id>/                      installed on Windows
+│  ├─ .rollback/<id>/              the previous version
+│  └─ .staging/                    scratch space for installs
+├─ Apps-mac/, Apps-mac-intel/      installed on a Mac
+├─ Data/<id>/                      your data for each app
+│  └─ .vibekey/                    update and GitHub cache
+├─ Runtime/                        optional portable Node.js
+└─ src/, ui/, dist/, node_modules/ the program
 ```
 
-Launched apps receive `VIBEKEY_ROOT`, `VIBEKEY_APP_DIR` and `VIBEKEY_DATA_DIR` so tools that support it can keep their state in `Data/<id>/`. Apps that keep settings inside their own folder (e.g. Flow Launcher's `UserData`) list those paths under `persist` and VibeKey copies them across updates (and, for git installs, rollbacks).
+**To back up or move**, copy the whole folder with the launcher closed.
 
-## CLI
+**Your data.** Tools that accept a data location are pointed at `Data/<id>/`: Kiwix, llama.cpp, calibre, PhotoRec, TestDisk, Jardin and the thermal printer. Updating, rolling back and uninstalling leave `Data/` alone; only `vibekey remove <id> --purge` deletes it. Other tools keep settings wherever they normally would.
 
-```
-vibekey ui [--port N] [--no-open]
-vibekey list [--installed] [--category <name>] [--json]
-vibekey info <id>
-vibekey check-updates [ids…] [--catalog] [--json]   read-only; --catalog verifies every catalog entry
-vibekey install <id…>          vibekey update <id…> | --all
-vibekey rollback <id>          vibekey remove <id> [--purge]
-vibekey launch <id>            vibekey open <id>              (open folder)
-vibekey add-github <owner/repo|url> [--save] [--install] [--json]
-vibekey pin <id> | unpin <id>  vibekey catalog list | enable <name> | disable <name>
-vibekey export [file]          vibekey import <file> [--install]
-vibekey health [--json]        read-only; portability + per-app checks
-```
+### `config.json`
 
-`health` flags a missing launch target or reference folder, a `persist` path that leaves the app folder, and any folder under `Apps/` whose `.vibekey.json` is missing or invalid. It never repairs, writes or touches the network, and exits `1` if something is broken. The same list appears in the UI's Portable health panel.
+| Key | Default | Meaning |
+|---|---|---|
+| `port` | `4490` | Launcher port |
+| `host` | `127.0.0.1` | `127.0.0.1` or `localhost`; never the network |
+| `pinned` | `[]` | Favorites |
+| `catalogs` | starter on, examples off | Which catalog files are on |
+| `useGhToken` | `true` | Use `gh auth token` for GitHub requests |
+| `appMode` | `true` | Open in an app window rather than a tab |
 
-Global: `--root <dir>`. Exit codes: `0` ok, `1` failure (including unresolved entries in `check-updates`), `2` usage error.
+### Environment variables
 
-## Package manifests
+| Variable | Use |
+|---|---|
+| `VIBEKEY_ROOT` | Use another folder for apps, data and settings. The launchers set this to their own folder, so with them use `--root` instead |
+| `GITHUB_TOKEN`, `GH_TOKEN` | GitHub sign-in; read at run time, never saved |
+| `VIBEKEY_NO_GH_TOKEN=1` | Do not ask `gh` for a token |
+| `VIBEKEY_GITHUB_API`, `VIBEKEY_GIT_BASE` | Point at another GitHub server (mainly for tests). The token is sent to the API address you give |
 
-Five portable package types (validated by `src/core/manifest.ts`; see `Catalog/*.json` for real examples):
+Launched apps receive `VIBEKEY_ROOT`, `VIBEKEY_APP_DIR` and `VIBEKEY_DATA_DIR`.
 
-```jsonc
-// github-release: latest release -> matching asset -> Apps/<id>/
-{ "id": "ripgrep", "name": "ripgrep", "description": "…", "category": "AI & Dev",
-  "type": "github-release", "repo": "BurntSushi/ripgrep",
-  "asset": { "pattern": "ripgrep-*-x86_64-pc-windows-msvc.zip" },   // glob; must match exactly ONE asset
-  // "asset": { …, "buildTagAsset": "nightly-tag.txt" }              // stable release that only names its build
-  "launch": { "kind": "exe", "path": "**/rg.exe", "args": ["--version"], "console": true } }
+### Updating VibeKey itself
 
-// download: a build published outside GitHub. Version and checksum are pinned; edit them to move to a new one.
-{ "id": "tool", "type": "download", "url": "https://example.org/tool-1.2.zip", "version": "1.2", "sha256": "…",
-  "launch": { "kind": "exe", "path": "**/tool.exe", "args": ["*.dat"], "workdir": "data" } }    // start in Data/<id>, one argument per matching file
-
-// github-repo: vibe-coded web / Node / Python repo, tracked by release tag or branch
-{ "id": "site", "type": "github-repo", "repo": "me/site", "track": "branch", "method": "auto",   // auto = git if available, else zipball
-  "setup": [{ "command": "npm", "args": ["install"] }],
-  "launch": { "kind": "command", "command": "npm", "args": ["run", "dev"], "openUrl": "http://localhost:5173" } }
-
-// github-installer: run a vendor's install script contained, into Data/<id>/home (its profile, temp and caches stay there too)
-{ "id": "tool", "type": "github-installer", "repo": "me/tool", "script": "install.ps1",      // .ps1 or .sh, fetched at the latest release tag
-  "env": { "TOOL_HOME": "{home}" },                                                          // {home} {app} {data} {root}
-  "runtime": ["venv"],                                                                        // deleted on uninstall; the rest of home is kept
-  "launch": { "kind": "exe", "path": "venv/Scripts/python.exe", "openUrl": "http://127.0.0.1:8000" } }  // relative to home
-
-// local-app: wrap a folder you already have ("copy" travels with the drive; "reference" runs the live folder)
-{ "id": "woodland-rts", "type": "local-app", "mode": "copy", "source": { "path": "../2611-woodland-rts/dist" },
-  "launch": { "kind": "static", "path": "index.html" } }
+```sh
+git pull
+npm install
+npm run build
 ```
 
-Any package may set `env` for its setup steps and launch. `{app}`, `{data}` and `{root}` are filled in there and in launch arguments. Variables that decide where a tool finds programs or its profile (`PATH`, `HOME`, `APPDATA`, …) cannot be set.
+The launchers only build when `dist/` is missing, so **without `npm run build` you keep running the old version**. If you use a separate `VIBEKEY_ROOT`, its `Catalog/` files are copied only when missing: copy the new `Catalog/*.json` there yourself.
 
-Add `platforms` to support more than one OS. Each entry overrides the fields above it (`repo`, `asset`, `launch`, `persist`, `setup`, …), and only the listed platforms are offered. Without it, the manifest is used everywhere.
+## Command line
 
-```jsonc
-"platforms": {
-  "win32": {},                              // the fields above, unchanged
-  "darwin-arm64": { "asset": { "pattern": "tool-*-aarch64-apple-darwin.tar.gz" }, "launch": { "kind": "exe", "path": "**/tool" } },
-  "darwin-x64":   { "asset": { "pattern": "tool-*-x86_64-apple-darwin.tar.gz" },  "launch": { "kind": "exe", "path": "**/tool" } }
-}
+Use `VibeKey.cmd <command>` on Windows, `./VibeKey.command <command>` on a Mac, or `node dist/cli.js <command>`.
+
+```
+ui [--port N] [--no-open]                     start the launcher
+list [--installed] [--category <name>] [--json]
+info <id>                                     manifest and install state
+check-updates [ids…] [--catalog] [--json]     read-only; --catalog checks everything
+install <id…>       update <id…> | --all
+rollback <id>       remove <id> [--purge]     --purge also deletes Data/<id>/
+launch <id>         open <id>                 open = show the app's folder
+add-github <owner/repo|url> [--save] [--install] [--json]
+pin <id> | unpin <id>
+catalog list | enable <name> | disable <name>
+export [file]       import <file> [--install]
+health [--json]                               read-only report; exit 1 on problems
 ```
 
-Categories: `AI & Dev`, `Audio & Media`, `Maps & 3D`, `Productivity`, `System & Files`, `Creative & Retro`, `Network`, `Radio & Hardware`.
-Launch kinds: `exe` (glob resolved inside the app folder; `console: true` opens a terminal with the app on `PATH`), `command` (bare command name + args, optional localhost `openUrl`), `static` (served by VibeKey at `/app/<id>/`, sandboxed; `isolated: true` serves it on its own localhost port instead, so it keeps browser storage and USB/Bluetooth access), `url`.
+`--root <dir>` works with every command. Exit codes: `0` success, `1` failure (including anything `check-updates` could not resolve), `2` unknown command or option.
 
-## How updates work
+## Troubleshooting
 
-- **github-release:** resolve latest release → pick the asset by glob (ambiguity is an error, never a guess) → download → verify size + SHA-256 (GitHub's published digest, or `sha256` pinned in the manifest) → extract into `Apps/.staging/` → move the current install to `Apps/.rollback/<id>/` → move the new one into place. If any step fails, the previous version is restored and staging is deleted.
-- **github-repo:** release-tracked repos are fetched as archives and swapped like releases. Branch-tracked repos with `git` fetch and fast-forward (`--ff-only`); on any failure (non-fast-forward, failing `setup`) the checkout returns to the commit it started from. `rollback` returns to the previous commit and is itself reversible. Neither ever discards local work: if tracked files have local changes, or an untracked file would be overwritten, update and rollback refuse, list the files and change nothing. `persist` paths are the exception: they are carried across with your version winning. Tracked files that `setup` itself rewrites (e.g. a lockfile) don't count as your changes unless you edit them afterwards.
-- **Rollback** swaps the two copies, so running it twice goes forward again.
-- If the app is running and Windows holds its files open, the swap fails cleanly and nothing changes.
+| Problem | What to do |
+|---|---|
+| "VibeKey needs Node.js" | Install Node.js, or add a portable one to `Runtime/` |
+| "Port 4490 is in use" | `VibeKey.cmd ui --port 4500`, or set `port` in `config.json` |
+| Launching a web tool shows a different program's page | Something else is using its port (8791 Kiwix, 8792 llama.cpp, 8793 Jardin). Close it |
+| "GitHub API rate limit reached" | Run `gh auth login`, or wait an hour |
+| Thermal Printer fails with 404 | The repository is private: `gh auth login` |
+| Install, update or uninstall fails with "permission denied" or "is the app still running?" | Close the app **and its terminal window**, then retry |
+| Kiwix says "Nothing to open yet" | Put `.zim` files in `Data/kiwix/` |
+| llama.cpp says "No models yet" | Put `.gguf` files in `Data/llama-cpp/` and relaunch |
+| A card shows "Unresolved" | Its source could not be reached or its download name changed. Run `check-updates <id>` for the reason |
+| Changes are missing after `git pull` | `npm run build` |
 
-## Security notes
+Install warnings are recorded in `Apps/<id>/.vibekey.json`. `health` lists broken installs.
 
-- Archives are fully validated **before** anything is written: `..`, absolute paths, drive letters, NTFS streams, reserved device names, symlinks (on macOS, relative links that stay inside the app are allowed), duplicate names, entry-count and size limits all reject the whole archive (Zip Slip).
-- Manifest paths must be relative and cannot escape the app folder; `command`/`setup` use bare command names with shell-safe arguments.
-- The UI server binds to `127.0.0.1`, checks the `Host` header (DNS rebinding), requires an `X-VibeKey` header and same-origin `Origin` on every mutation (CSRF), and serves hosted apps under a `sandbox` CSP so they cannot call the launcher API.
-- `setup` steps (e.g. `npm install`) and `github-installer` scripts run third-party code with your permissions; containment redirects where they write, it is not a sandbox. Add from GitHub shows `setup` in the preview before you install and never produces an installer package.
+## Limits
+
+- **"Portable" means VibeKey and its own files.** VibeKey writes nothing to the Windows Registry or system folders, but it cannot control what every program does. Arduino IDE keeps board packages in your user profile, some tools use the system temp folder, Mac apps may use `~/Library`, and chat history from web tools stays in your browser. Only some tools have been checked.
+- **Uninstalling removes files listed under `persist`.** These survive updates but not uninstall. Today that affects Flow Launcher's `UserData/`; copy it first.
+- **Kiwix, PhotoRec and TestDisk are pinned versions.** They change only when the catalog is edited.
+- **It is not a sandbox.** Setup steps and installed programs run with your permissions.
+- **macOS has had less testing** than Windows: automated installs only, no hands-on use.
+
+## How updates and safety work
+
+- A release download is checked for size and against the SHA-256 GitHub publishes for it, or one pinned in the manifest. Where there is no checksum, only the size is checked and a warning is recorded. Repository downloads have no checksum.
+- A new version is unpacked into a scratch folder and only then swapped in. If any step fails, the old version stays.
+- Repository installs made with `git` only fast-forward. Local edits are never discarded: update and rollback refuse and list the files.
+- Archives are fully validated before anything is written, so a crafted archive cannot write outside its folder.
+- The launcher listens only on your own computer and refuses requests from other websites.
+
+More detail is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Development
 
-```bash
-npm run typecheck && npm run build && npm test   # = npm run check
-npm run test:live                                # read-only checks of the starter catalog against the real GitHub API
-npm run test:install                             # really install every entry for this OS (~1 GB, temp folder)
-npm run test:install -- kiwix llama-cpp          # only the named tools
+```sh
+npx playwright install chromium   # once, for the UI test
+npm run check                     # typecheck, build, tests
+npm run test:live                 # read-only checks of the starter catalog against the live sources
+npm run test:install              # really install the public tools for this system into a temp folder
+npm run test:install -- kiwix     # only the named tools
 ```
 
-Tests mock the GitHub HTTP API with a local server and use temporary `VIBEKEY_ROOT` folders; the Playwright smoke test (`tests/e2e`) drives the real UI in headless Chromium (`npx playwright install chromium` once).
+See [HANDOFF.md](HANDOFF.md) before changing anything.
