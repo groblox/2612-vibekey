@@ -1,6 +1,6 @@
 # Handoff
 
-State of VibeKey as of **2026-12-13**, with version 1.0.0 released and Picture ID, the cheaper CI and Maps waiting in pull requests. For whoever picks this up next, person or coding agent.
+State of VibeKey as of **2026-12-13**, with everything merged. Version 1.1.0 is released for Windows; the newest Mac program is still 1.0.0. For whoever picks this up next, person or coding agent.
 
 ## Start here
 
@@ -17,7 +17,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 
 ## Where things stand
 
-- `main` ends at PR #24 and is what the v1.0.0 release holds. Open: #25 (Picture ID), #26 (CI only by hand), then Maps, which contains both.
+- No pull requests are open. Release 1.0.0 ends at PR #24 and holds both programs. Release 1.1.0 adds Picture ID and Maps and was built on the development PC, so it holds only the Windows program: the Mac one has to be built on a Mac, and GitHub's free minutes were used up.
 - Catalogs: 32 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
 - The repository is private.
 
@@ -37,7 +37,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | Convert files; ImageMagick, Pandoc, LibreOffice; `.7z` and `.tar.xz` packages | #24 |
 | Picture ID: names, questions, "show where" | #25 |
 | CI runs only for releases and by hand | #26 |
-| Maps page; phone apps recognised in Add from GitHub | closes #27 |
+| Maps page; phone apps recognised in Add from GitHub | #28 |
 
 ## Decisions, and why
 
@@ -101,7 +101,7 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 
 **Automated:** 373 tests pass with 3 skipped on the development PC. The live test (91 checks) passed. CI passed in full for #24: the tests on three systems, and on Windows and both kinds of Mac a real install of every public tool and over 100 real conversions each.
 
-**CI did not run for Picture ID (#25).** GitHub refused to start the jobs because of a payment problem or spending limit on the account. Its tests and its real install, download included, passed on the development PC only. Run the checks again before merging.
+**CI did not run for Picture ID (#25).** GitHub refused to start the jobs because of a payment problem or spending limit on the account. Its tests and its real install, download included, passed on the development PC only. The same goes for Maps (#28).
 
 **By hand, on one Windows 11 PC:**
 
@@ -143,7 +143,8 @@ Roughly in order of how much they would hurt.
 
 ## Possible next steps
 
-- Release: after merging, push a tag such as `v1.1.0`. CI builds and tests both programs and attaches them to a GitHub release.
+- The Mac program of 1.1.0: when GitHub's minutes are back, ask the owner, start the workflow by hand on `main` with `downloads`, try the result, and add it to the release (`gh release upload`).
+- Next release: raise the version in `package.json` and push a tag such as `v1.2.0`. CI builds and tests both programs and attaches them to a GitHub release. To release by hand without starting a run, put `[skip ci]` in the message of the commit that gets the tag.
 - Maps of single US states or of a drawn rectangle: `pmtiles extract` can cut them out of the daily Protomaps build, but VibeKey would then need its own map viewer.
 - A species model behind Picture ID for plants and animals.
 - Delete or keep the `github-installer` code.

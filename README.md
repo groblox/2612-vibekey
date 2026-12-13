@@ -21,7 +21,7 @@ VibeKey is one program. Nothing else has to be installed.
 | Windows 10 or 11 (64-bit) | `VibeKey-Windows.zip` | `VibeKey.exe` |
 | macOS 13.5 or newer, Apple or Intel processor | `VibeKey-Mac.zip` | `VibeKey.app` |
 
-They are on the repository's [Releases](https://github.com/groblox/2612-vibekey/releases) page. You can also [build them](#development).
+They are on the repository's [Releases](https://github.com/groblox/2612-vibekey/releases) page. The newest Mac program is in release 1.0.0, without Picture ID and Maps. You can also [build them](#development).
 
 1. Unzip it and move the program to a folder of its own or a USB drive.
 2. Open it. The launcher appears in its own window (Edge or Chrome if you have one, otherwise a browser tab).
