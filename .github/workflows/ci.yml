@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 jobs:
@@ -42,3 +43,60 @@ jobs:
       - run: npm run test:install
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+  # The two downloads people get. Each pull request leaves them under "Artifacts"; a v* tag puts them in a release.
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, zip: VibeKey-Windows.zip }
+          - { os: macos-latest, zip: VibeKey-Mac.zip }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run package
+      - run: npm run test:package
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.zip }}
+          path: release/${{ matrix.zip }}
+          compression-level: 0
+
+  # The Mac program is built on an Apple processor; this runs the same file on an Intel one.
+  package-intel:
+    needs: package
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: VibeKey-Mac.zip
+          path: release
+      - run: node scripts/smoke-package.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, package, package-intel]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" VibeKey-Windows.zip VibeKey-Mac.zip --repo "$GITHUB_REPOSITORY" --title "VibeKey ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

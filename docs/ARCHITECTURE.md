@@ -15,6 +15,7 @@ The server and the CLI are thin front ends over one `Engine`. All state is files
 
 | File | Responsibility |
 |---|---|
+| `standalone.ts` | Start of the packaged program (below) |
 | `core/engine.ts` | Catalog view, install, update, rollback, remove, health, profile export/import |
 | `core/manifest.ts` | Manifest types, validation, per-platform merge, `{placeholder}` expansion |
 | `core/catalog.ts` | Loads `Catalog/*.json` and `Catalog/user/*.json` |
@@ -38,6 +39,19 @@ The server and the CLI are thin front ends over one `Engine`. All state is files
 `--root`, else `VIBEKEY_ROOT`, else the program folder. `ensureRoot` creates the folders and copies bundled `Catalog/*.json` files that are not already there.
 
 Installed programs are specific to an OS and CPU, so there is one apps folder for each: `Apps/`, `Apps-mac/`, `Apps-mac-intel/`. `Data/`, `Catalog/` and `config.json` are shared.
+
+## The packaged program
+
+`npm run package` (`scripts/package.mjs`) bundles `src/standalone.ts` into one script and puts it, `ui/`, `Catalog/` and the licences into a pinned, checksum-verified Node.js with Node's own `--build-sea`. On Windows the copy of Node first gets our icon and is marked as a window program. On macOS it is done for both processors and joined with `lipo`, then signed ad hoc, which Apple processors require. After changing `assets/icon.svg`, run `node scripts/icons.mjs`.
+
+When it starts, it:
+
+1. uses `VibeKeyFiles` next to itself as the root (`--root` and `VIBEKEY_ROOT` still win), and refuses to run from a place whose contents vanish: the Windows temp folder, or the hidden copy macOS runs a freshly downloaded app from;
+2. unpacks the page and catalogs to `Data/.vibekey/program/`, once per version;
+3. runs the same `ui` command as the CLI, on the next free port if 4490 is taken. If this very folder is already being served, it only opens a window;
+4. ends 12 seconds after the last window closes, unless a job is running or a web app was opened from it.
+
+On macOS it starts a detached copy of itself and leaves, since opening an app that is already running does nothing.
 
 ## Catalog
 
@@ -110,7 +124,9 @@ Served by `server.ts`. Every `POST` needs the header `X-VibeKey: 1`.
 
 | Method | Path | Does |
 |---|---|---|
-| GET | `/api/ping` | Identify the server |
+| GET | `/api/ping` | Identify the server and its root |
+| GET | `/api/window` | Held open by each launcher window; the packaged program ends when none is left |
+| POST | `/api/quit` | Packaged program only. Refused while a job runs, unless `{force: true}` |
 | GET | `/api/state` | Apps, categories, catalogs, last check |
 | GET | `/api/health` | Health report |
 | GET | `/api/export` | Profile download |
@@ -161,5 +177,6 @@ The open list, category or app is in the address (`#/installed`, `#/discover/Net
 | `tests/live/` | Read-only checks against the real sources; `npm run test:live` only |
 | `tests/assets.test.ts` | Asset patterns against a saved snapshot of real release file names |
 | `scripts/smoke-install.mjs` | Real installs; run by CI on pull requests |
+| `scripts/smoke-package.mjs` | The finished download, used in an empty folder: start, install, start again, quit |
 
-CI (`.github/workflows/ci.yml`): `check` on Windows, Ubuntu and macOS for pushes to `main` and pull requests; `install-smoke` on Apple Silicon, Intel Mac and Windows for pull requests only.
+CI (`.github/workflows/ci.yml`): `check` on Windows, Ubuntu and macOS for pushes to `main` and pull requests; `install-smoke` on Apple Silicon, Intel Mac and Windows for pull requests only; `package` builds and tries both downloads and keeps them as artifacts; a `v*` tag puts them in a GitHub release.

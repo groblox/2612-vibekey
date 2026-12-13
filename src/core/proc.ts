@@ -101,7 +101,7 @@ export const runScript: ScriptRunner = (file, args, opts) =>
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
-      if (!posix) spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
+      if (!posix) spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true });
       else if (child.pid) process.kill(-child.pid, 'SIGKILL');
     }, limit);
     const done = (error?: Error) => {

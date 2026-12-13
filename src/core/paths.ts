@@ -69,7 +69,12 @@ export interface RootPaths {
   cache: string; // Data/.vibekey/cache
 }
 
+let unpackedDir: string | undefined;
+/** The packaged program has no folder of its own to read the page and catalogs from; it names one here. */
+export const setProgramDir = (dir: string): void => void (unpackedDir = dir);
+
 export function programDir(moduleUrl: string = import.meta.url): string {
+  if (unpackedDir) return unpackedDir;
   // dist/core/paths.js (or src/core/paths.ts) -> program root two levels above src|dist
   return path.resolve(path.dirname(fileURLToPath(moduleUrl)), '..', '..');
 }
