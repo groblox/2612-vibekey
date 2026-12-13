@@ -90,11 +90,11 @@ describe('PackageManifest validation', () => {
 describe('shipped catalogs', () => {
   const load = (name: string) => JSON.parse(fs.readFileSync(path.join(programDir(), 'Catalog', name), 'utf8')) as { entries: unknown[] };
 
-  it('starter catalog: 28 valid, unique entries across every category', () => {
+  it('starter catalog: 31 valid, unique entries across every category', () => {
     const { entries } = load('starter.json');
-    expect(entries).toHaveLength(28);
+    expect(entries).toHaveLength(31);
     const parsed = entries.map(assertManifest);
-    expect(new Set(parsed.map((m) => m.id)).size).toBe(28);
+    expect(new Set(parsed.map((m) => m.id)).size).toBe(31);
     expect(new Set(parsed.map((m) => m.category))).toEqual(new Set(CATEGORIES));
     for (const m of parsed) {
       expect(m.type).not.toBe('local-app');

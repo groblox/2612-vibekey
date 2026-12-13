@@ -145,7 +145,7 @@ Files that are too large to download twice. An install looks for them in `Data/<
 
 ## Placeholders
 
-`env` values and launch arguments may use `{data}` (`Data/<id>`), `{app}` (the app folder), `{root}`, and for installers `{home}`. What follows becomes a native path: `"--with-library={data}/library"`.
+`env` values and launch arguments may use `{data}` (`Data/<id>`), `{app}` (the app folder), `{root}`, and for installers `{home}`. `{dataUrl}` and `{appUrl}` give the same folder as a `file:` address. What follows becomes a native path: `"--with-library={data}/library"`.
 
 `env` cannot set `PATH`, `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, temp variables, `NODE_OPTIONS`, `LD_*`, `DYLD_*`, `VIBEKEY_*` and the like.
 

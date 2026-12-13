@@ -111,8 +111,8 @@ describe('github-release install', () => {
   });
 
   it('rejects unsupported archive types with a helpful message', async () => {
-    mock.add({ full_name: 'acme/tool', releases: [{ tag: 'v1', assets: [{ name: 'tool-1-win-x64.7z', data: Buffer.from('7z') }] }] });
-    const engine = makeEngine(makeRoot([releaseManifest({ asset: { pattern: '*.7z' } })]), mock);
+    mock.add({ full_name: 'acme/tool', releases: [{ tag: 'v1', assets: [{ name: 'tool-1-win-x64.rar', data: Buffer.from('rar') }] }] });
+    const engine = makeEngine(makeRoot([releaseManifest({ asset: { pattern: '*.rar' } })]), mock);
     await expect(engine.install('tool')).rejects.toThrow(/Unsupported asset type/);
   });
 

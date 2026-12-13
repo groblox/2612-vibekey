@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadCatalog, saveUserManifest, type CatalogSource } from './catalog.js';
 import { loadConfig, saveConfig, type VibeKeyConfig } from './config.js';
-import { ArchiveError, bunzip2File, extractDmg, extractMsi, extractTar, extractZip, gunzipFiles, looksLikeZip, type ExtractOptions } from './extract.js';
+import { ArchiveError, archiveToTar, extractDmg, extractMsi, extractTar, extractZip, gunzipFiles, looksLikeZip, type ExtractOptions } from './extract.js';
 import { globToRegExp, hasGlob, matchAsset } from './glob.js';
 import { GithubClient, type GhRelease } from './github.js';
 import { installerEnv, installerHome, runInstaller } from './installer.js';
@@ -773,10 +773,10 @@ export class Engine {
         await extractMsi(dl, stage);
         return;
       }
-      if (/\.tar\.bz2$/i.test(assetName)) {
+      if (/\.(tar\.bz2|tar\.xz|7z)$/i.test(assetName)) {
         const tar = `${dl}.tar`;
         try {
-          await bunzip2File(dl, tar);
+          await archiveToTar(dl, tar);
           await extractTar(tar, stage, opts);
         } finally {
           this.rmrf(tar);
@@ -788,8 +788,8 @@ export class Engine {
         await extractTar(dl, stage, opts);
       } else if (/\.zip$/i.test(assetName) || looksLikeZip(dl)) {
         await extractZip(dl, stage, opts);
-      } else if (/\.(7z|rar|gz|xz|bz2|msi|msix|appx|pkg)$/i.test(assetName)) {
-        throw new Error(`Unsupported asset type "${assetName}" — VibeKey installs .zip, .tar.gz, .tar.bz2 and .dmg archives and single executables.`);
+      } else if (/\.(rar|gz|xz|bz2|msi|msix|appx|pkg)$/i.test(assetName)) {
+        throw new Error(`Unsupported asset type "${assetName}" — VibeKey installs .zip, .7z, .tar.gz, .tar.bz2, .tar.xz and .dmg archives and single executables.`);
       } else {
         const target = resolveInside(stage, m.saveAs ?? assetName, 'saveAs');
         fs.mkdirSync(path.dirname(target), { recursive: true });

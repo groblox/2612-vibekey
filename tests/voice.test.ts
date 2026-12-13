@@ -255,7 +255,7 @@ describe('transcribing', () => {
       const slow = await (await send(wav(10))).json();
       expect((await send(wav(1))).status).toBe(409);
       expect((await (await fetch(`${srv.url}/api/state`)).json()).jobs).toEqual([]);
-      await fetch(`${srv.url}/api/transcribe-stop/${slow.id}`, { method: 'POST', headers: { 'x-vibekey': '1' } });
+      await fetch(`${srv.url}/api/stop/${slow.id}`, { method: 'POST', headers: { 'x-vibekey': '1' } });
       expect(await finished(slow.id)).toMatchObject({ status: 'error', error: 'Stopped.' });
       await expect.poll(() => fs.readdirSync(path.join(e.paths.data, 'voice-to-text', '.tmp'))).toEqual([]);
       script = TALK;

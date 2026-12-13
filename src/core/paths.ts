@@ -187,3 +187,9 @@ export async function dirSize(dir: string, seen = new Set<string>()): Promise<nu
   for (const e of entries) if (e.isDirectory()) total += await dirSize(path.join(dir, e.name), seen);
   return total;
 }
+
+/**
+ * Remove a scratch file or folder without holding up anything else. Windows refuses while a virus scanner or the
+ * search index looks at it; what cannot be removed now is cleared another day.
+ */
+export const discard = (target: string): Promise<void> => fs.promises.rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);

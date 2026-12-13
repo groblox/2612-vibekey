@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { assertRelativeSafe, PathSecurityError } from './paths.js';
 
 export const CATEGORIES = [
@@ -153,9 +154,16 @@ export function isHttpUrl(v: unknown, httpsOnly = false): boolean {
   }
 }
 
-/** Fill `{app}`, `{data}`, `{root}` or `{home}`, turning what follows (`{data}/a/b`) into a native path. */
+/**
+ * Fill `{app}`, `{data}`, `{root}` or `{home}`, turning what follows (`{data}/a/b`) into a native path.
+ * `{dataUrl}` gives the same place as a `file:` address, which is how some programs want it.
+ */
 export function expandPlaceholders(value: string, vars: Record<string, string>): string {
-  return value.replace(/\{(app|data|root|home)\}((?:\/[^\s{}"';]*)?)/g, (whole, name: string, rest: string) => (vars[name] ? path.join(vars[name]!, rest) : whole));
+  return value.replace(/\{(app|data|root|home)(Url)?\}((?:\/[^\s{}"';]*)?)/g, (whole, name: string, url: string | undefined, rest: string) => {
+    if (!vars[name]) return whole;
+    const native = path.join(vars[name]!, rest);
+    return url ? pathToFileURL(native).href : native;
+  });
 }
 
 /** File name a download URL ends in; it decides how the file is unpacked. */

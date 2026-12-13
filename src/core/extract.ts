@@ -375,16 +375,15 @@ export async function extractTar(tarFile: string, destDir: string, opts: Extract
   }
 }
 
-// ───────────────────────── tar.bz2 ─────────────────────────
+// ───────────────────────── tar.bz2, tar.xz, 7z ─────────────────────────
 
 /**
- * Node has no bzip2, so a program of the system turns the archive into a plain tar for {@link extractTar}:
- * `bunzip2` on macOS and Linux, and on Windows its own `tar.exe`, which copies the entries (`@-`) without
- * unpacking any.
+ * Node cannot read these, so a program of the system turns the archive into a plain tar for {@link extractTar}:
+ * the `tar` of Windows and macOS, which copies the entries (`@-`) without unpacking any, and `bunzip2` on Linux.
  */
-export async function bunzip2File(source: string, dest: string, maxTotalBytes = MAX_TOTAL): Promise<void> {
+export async function archiveToTar(source: string, dest: string, maxTotalBytes = MAX_TOTAL): Promise<void> {
   const fd = fs.openSync(source, 'r');
-  const [program, args] = process.platform === 'win32' ? [path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-cf', '-', '@-']] : ['/usr/bin/bunzip2', ['-c']];
+  const [program, args] = process.platform === 'linux' ? ['/usr/bin/bunzip2', ['-c']] : [systemTar(), ['-cf', '-', '@-']];
   const child = spawn(program, args, { stdio: [fd, 'pipe', 'pipe'], windowsHide: true });
   let stderr = '';
   child.stderr!.on('data', (d: Buffer) => (stderr += d.toString()));
@@ -402,6 +401,9 @@ export async function bunzip2File(source: string, dest: string, maxTotalBytes = 
     fs.closeSync(fd);
   }
 }
+
+/** The system's own bsdtar. Git for Windows puts another `tar`, which knows fewer formats, first on the PATH. */
+export const systemTar = (): string => (process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : '/usr/bin/tar');
 
 // ───────────────────────── msi (Windows) ─────────────────────────
 
