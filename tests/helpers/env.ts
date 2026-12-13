@@ -26,7 +26,7 @@ export function cleanupTmp(): void {
 export function makeRoot(entries: unknown[] = [], extraConfig: Record<string, unknown> = {}): string {
   const root = tmpDir();
   fs.mkdirSync(path.join(root, 'Catalog'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ version: 1, catalogs: { starter: false, 'examples-ben-vibe': false, test: true }, ...extraConfig }));
+  fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ version: 1, catalogs: { starter: false, mine: false, 'examples-ben-vibe': false, test: true }, ...extraConfig }));
   fs.writeFileSync(path.join(root, 'Catalog', 'test.json'), JSON.stringify({ name: 'test', entries }));
   return root;
 }

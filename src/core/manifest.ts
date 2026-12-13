@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { assertRelativeSafe, PathSecurityError } from './paths.js';
 
 export const CATEGORIES = [
@@ -13,7 +14,8 @@ export const CATEGORIES = [
 export type Category = (typeof CATEGORIES)[number];
 
 export type LaunchSpec =
-  | { kind: 'exe'; path: string; args?: string[]; openUrl?: string; console?: boolean }
+  /** `workdir: 'data'` starts it in Data/<id>; an argument such as `*.zim` then lists the matching files there. */
+  | { kind: 'exe'; path: string; args?: string[]; openUrl?: string; console?: boolean; workdir?: 'data' }
   | { kind: 'command'; command: string; args?: string[]; openUrl?: string; console?: boolean }
   /** `isolated` serves the app on its own localhost port, so it keeps browser storage and USB/Bluetooth access. */
   | { kind: 'static'; path: string; isolated?: boolean }
@@ -29,6 +31,8 @@ interface BaseManifest {
   tags?: string[];
   /** Relative paths inside the app folder that must survive updates (copied old -> new). */
   persist?: string[];
+  /** Extra variables for setup and launch; `{app}`, `{data}`, `{root}` (and `{home}` for installers) are expanded. */
+  env?: Record<string, string>;
   launch?: LaunchSpec;
   /** What this tool still needs (downloads, sign-ins, data) before it works with no internet. */
   offlineNote?: string;
@@ -41,13 +45,14 @@ interface BaseManifest {
 
 export const PLATFORM_KEYS = ['win32', 'darwin', 'darwin-arm64', 'darwin-x64'] as const;
 export type PlatformKey = (typeof PLATFORM_KEYS)[number];
-const VARIANT_FIELDS = ['repo', 'asset', 'launch', 'persist', 'setup', 'sha256', 'stripTopLevel', 'gunzip', 'offlineNote', 'script', 'env', 'runtime', 'venv'] as const;
+const VARIANT_FIELDS = ['repo', 'asset', 'launch', 'persist', 'setup', 'sha256', 'stripTopLevel', 'gunzip', 'offlineNote', 'script', 'env', 'runtime', 'venv', 'url', 'version'] as const;
 export type PlatformVariant = Partial<Record<(typeof VARIANT_FIELDS)[number], unknown>>;
 
 export interface GithubReleaseManifest extends BaseManifest {
   type: 'github-release';
   repo: string;
-  asset: { pattern: string; exclude?: string[]; saveAs?: string };
+  /** `buildTagAsset` names a text asset of the release holding the tag of the build whose assets to use. */
+  asset: { pattern: string; exclude?: string[]; saveAs?: string; buildTagAsset?: string };
   prerelease?: boolean;
   sha256?: string;
   stripTopLevel?: boolean;
@@ -78,12 +83,20 @@ export interface GithubInstallerManifest extends BaseManifest {
   repo: string;
   /** Path of the install script in the repository, fetched at the latest release tag. */
   script: string;
-  /** Extra variables for install and launch; `{home}`, `{data}` and `{root}` are expanded. */
-  env?: Record<string, string>;
   /** Folders under the home that only hold reinstallable software; uninstall deletes these and keeps the rest. */
   runtime?: string[];
   /** Python venv under the home, re-pointed after the portable folder moves. */
   venv?: string;
+}
+
+/** A build published outside GitHub. Version and checksum are pinned here; a new version means editing the manifest. */
+export interface DownloadManifest extends BaseManifest {
+  type: 'download';
+  url: string;
+  version: string;
+  sha256: string;
+  stripTopLevel?: boolean;
+  saveAs?: string;
 }
 
 export interface LocalAppManifest extends BaseManifest {
@@ -92,7 +105,7 @@ export interface LocalAppManifest extends BaseManifest {
   mode?: 'reference' | 'copy';
 }
 
-export type PackageManifest = GithubReleaseManifest | GithubRepoManifest | GithubInstallerManifest | LocalAppManifest;
+export type PackageManifest = GithubReleaseManifest | GithubRepoManifest | GithubInstallerManifest | DownloadManifest | LocalAppManifest;
 
 export interface ValidationResult {
   ok: boolean;
@@ -116,6 +129,16 @@ export function isHttpUrl(v: unknown, httpsOnly = false): boolean {
   } catch {
     return false;
   }
+}
+
+/** Fill `{app}`, `{data}`, `{root}` or `{home}`, turning what follows (`{data}/a/b`) into a native path. */
+export function expandPlaceholders(value: string, vars: Record<string, string>): string {
+  return value.replace(/\{(app|data|root|home)\}((?:\/[^\s{}"';]*)?)/g, (whole, name: string, rest: string) => (vars[name] ? path.join(vars[name]!, rest) : whole));
+}
+
+/** File name a download URL ends in; it decides how the file is unpacked. */
+export function urlFileName(url: string): string {
+  return decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '');
 }
 
 function isLocalhostUrl(v: string): boolean {
@@ -148,7 +171,7 @@ function localUrl(v: unknown, errors: string[]): string | undefined {
 }
 
 /** Variables a manifest may not set: they decide where a contained tool reads, writes and finds programs. */
-const RESERVED_ENV = /^(PATH|PATHEXT|COMSPEC|SYSTEMROOT|WINDIR|HOME|HOMEDRIVE|HOMEPATH|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|VIBEKEY_.*|LD_.*|DYLD_.*)$/;
+const RESERVED_ENV = /^(PATH|PATHEXT|COMSPEC|SYSTEMROOT|WINDIR|HOME|HOMEDRIVE|HOMEPATH|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|NODE_OPTIONS|VIBEKEY_.*|LD_.*|DYLD_.*)$/i;
 
 function validateEnv(v: unknown, errors: string[]): Record<string, string> | undefined {
   if (v === undefined) return undefined;
@@ -157,7 +180,7 @@ function validateEnv(v: unknown, errors: string[]): Record<string, string> | und
     return undefined;
   }
   for (const [key, value] of Object.entries(v)) {
-    if (!/^[A-Z][A-Z0-9_]*$/.test(key) || RESERVED_ENV.test(key)) errors.push(`env.${key}: not a variable a manifest may set`);
+    if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(key) || RESERVED_ENV.test(key)) errors.push(`env.${key}: not a variable a manifest may set`);
     else if (typeof value !== 'string' || /[\r\n\0]/.test(value)) errors.push(`env.${key}: must be a single-line string`);
   }
   return v as Record<string, string>;
@@ -186,7 +209,8 @@ function validateLaunch(v: unknown, errors: string[]): LaunchSpec | undefined {
       if (!p) return undefined;
       if (v.console !== undefined && typeof v.console !== 'boolean') errors.push('launch.console: must be boolean');
       const openUrl = localUrl(v.openUrl, errors);
-      return { kind: 'exe', path: p, ...(args ? { args } : {}), ...(openUrl ? { openUrl } : {}), ...(v.console === true ? { console: true } : {}) };
+      if (v.workdir !== undefined && v.workdir !== 'data') errors.push('launch.workdir: must be "data"');
+      return { kind: 'exe', path: p, ...(args ? { args } : {}), ...(openUrl ? { openUrl } : {}), ...(v.console === true ? { console: true } : {}), ...(v.workdir === 'data' ? { workdir: 'data' as const } : {}) };
     }
     case 'command': {
       if (typeof v.command !== 'string' || !BARE_COMMAND.test(v.command)) {
@@ -280,6 +304,7 @@ export function validateManifest(input: unknown): ValidationResult {
       }
     })
     .filter(Boolean);
+  const env = validateEnv(input.env, errors);
   const launch = validateLaunch(input.launch, errors);
   if (input.offlineNote !== undefined && (typeof input.offlineNote !== 'string' || input.offlineNote.length > 300)) errors.push('offlineNote: must be a string of at most 300 chars');
   const platforms = validatePlatforms(input, errors);
@@ -293,6 +318,7 @@ export function validateManifest(input: unknown): ValidationResult {
     ...(input.license ? { license: input.license as string } : {}),
     ...(tags ? { tags } : {}),
     ...(persist?.length ? { persist } : {}),
+    ...(env && Object.keys(env).length ? { env } : {}),
     ...(launch ? { launch } : {}),
     ...(typeof input.offlineNote === 'string' ? { offlineNote: input.offlineNote } : {}),
     ...(platforms ? { platforms } : {}),
@@ -317,7 +343,9 @@ export function validateManifest(input: unknown): ValidationResult {
             errors.push((e as Error).message);
           }
         }
-        spec = { pattern: asset.pattern, ...(exclude ? { exclude } : {}), ...(saveAs ? { saveAs } : {}) };
+        const pointer = asset.buildTagAsset;
+        if (pointer !== undefined && (typeof pointer !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(pointer))) errors.push('asset.buildTagAsset: must be an asset file name');
+        spec = { pattern: asset.pattern, ...(exclude ? { exclude } : {}), ...(saveAs ? { saveAs } : {}), ...(typeof pointer === 'string' ? { buildTagAsset: pointer } : {}) };
       }
       if (input.sha256 !== undefined && (typeof input.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(input.sha256))) errors.push('sha256: must be 64 hex chars');
       if (input.prerelease !== undefined && typeof input.prerelease !== 'boolean') errors.push('prerelease: must be boolean');
@@ -388,7 +416,6 @@ export function validateManifest(input: unknown): ValidationResult {
       };
       const script = safe(input.script, 'script');
       if (script && !/\.(ps1|sh)$/i.test(script)) errors.push('script: must be a .ps1 or .sh file');
-      const env = validateEnv(input.env, errors);
       const runtime = strArray(input.runtime, 'runtime', errors, 32)?.map((r) => safe(r, 'runtime'));
       const venv = input.venv === undefined ? undefined : safe(input.venv, 'venv');
       if (launch?.kind !== 'exe') errors.push('launch: github-installer packages need an exe launch');
@@ -397,9 +424,41 @@ export function validateManifest(input: unknown): ValidationResult {
         type: 'github-installer',
         repo: repo as string,
         script,
-        ...(env ? { env } : {}),
         ...(runtime?.length ? { runtime } : {}),
         ...(venv ? { venv } : {}),
+      };
+      break;
+    }
+    case 'download': {
+      const url = input.url;
+      if (typeof url !== 'string' || !(isHttpUrl(url, true) || isLocalhostUrl(url))) errors.push('url: must be an https URL');
+      else {
+        try {
+          assertRelativeSafe(urlFileName(url), 'url file name');
+        } catch {
+          errors.push('url: must end in a plain file name');
+        }
+      }
+      if (typeof input.version !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/.test(input.version)) errors.push('version: required, e.g. "1.2.3"');
+      if (typeof input.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(input.sha256)) errors.push('sha256: required for downloads (64 hex chars)');
+      if (input.stripTopLevel !== undefined && typeof input.stripTopLevel !== 'boolean') errors.push('stripTopLevel: must be boolean');
+      let saveAs: string | undefined;
+      if (input.saveAs !== undefined) {
+        try {
+          saveAs = assertRelativeSafe(input.saveAs, 'saveAs');
+        } catch (e) {
+          errors.push((e as Error).message);
+        }
+      }
+      if (!launch) errors.push('launch: required for download packages');
+      manifest = {
+        ...base,
+        type: 'download',
+        url: url as string,
+        version: input.version as string,
+        sha256: String(input.sha256).toLowerCase(),
+        ...(typeof input.stripTopLevel === 'boolean' ? { stripTopLevel: input.stripTopLevel } : {}),
+        ...(saveAs ? { saveAs } : {}),
       };
       break;
     }
@@ -430,7 +489,7 @@ export function validateManifest(input: unknown): ValidationResult {
       break;
     }
     default:
-      errors.push('type: must be github-release | github-repo | github-installer | local-app');
+      errors.push('type: must be github-release | github-repo | github-installer | download | local-app');
   }
 
   if (errors.length > 0 || !manifest) return { ok: false, errors };

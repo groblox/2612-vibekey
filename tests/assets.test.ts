@@ -76,7 +76,6 @@ describe('starter catalog asset patterns vs. real release asset names (snapshot 
     pixelorama: ['Pixelorama-Mac.dmg'],
     dngrep: ['dnGrep.5.1.15.0.ARM64.zip', 'dnGrep.5.1.15.0.x64.zip', 'dnGREP.5.1.15.x64.msi'],
     'ripgrep-all': ['ripgrep_all-v0.10.10-aarch64-apple-darwin.tar.gz', 'ripgrep_all-v0.10.10-x86_64-apple-darwin.tar.gz'],
-    unsloth: ['Unsloth-Desktop-ARM64.app.tar.gz', 'Unsloth-Desktop-MacOS.dmg', 'Unsloth-Desktop-Windows-ARM64.exe', 'Unsloth-Desktop-Windows-x64.exe', 'Unsloth-Desktop-Windows.exe'],
     trippy: ['trippy-0.13.0-aarch64-apple-darwin.tar.gz', 'trippy-0.13.0-x86_64-apple-darwin.tar.gz', 'trippy-0.13.0-x86_64-pc-windows-gnu.zip', 'trippy-0.13.0-x86_64-pc-windows-msvc.zip'],
     gping: ['gping-macOS-arm64.tar.gz', 'gping-macOS-x86_64.tar.gz', 'gping-Windows-msvc-x86_64.zip'],
     'angry-ip-scanner': ['ipscan-3.12.2-macArm64.zip', 'ipscan-3.12.2-macX86.zip', 'ipscan-3.12.2-setup.exe', 'ipscan-3.12.2-win.exe'],
@@ -84,6 +83,8 @@ describe('starter catalog asset patterns vs. real release asset names (snapshot 
     esptool: ['esptool-v5.7.0-macos-amd64.tar.gz', 'esptool-v5.7.0-macos-arm64.tar.gz', 'esptool-v5.7.0-windows-amd64.zip'],
     'meshcore-open': ['meshcore-open-99.0.5+31-macos.zip', 'meshcore-open-99.0.5+31-web.zip', 'meshcore-open-99.0.5+31-windows-x64.zip'],
     'meshtastic-web': ['build.tar'],
+    'llama-cpp': ['cudart-llama-bin-win-cuda-13.5-x64.zip', 'llama-b12977-bin-macos-arm64.tar.gz', 'llama-b12977-bin-macos-x64.tar.gz', 'llama-b12977-bin-win-cpu-x64.zip', 'llama-b12977-bin-win-cuda-13.5-x64.zip', 'llama-b12977-bin-win-vulkan-arm64.zip', 'llama-b12977-bin-win-vulkan-x64.zip', 'llama-b12977-bin-ubuntu-vulkan-x64.tar.gz'],
+    calibre: ['calibre-64bit-9.20.0.msi', 'calibre-arm64-9.20.0.msi', 'calibre-9.20.0.dmg', 'calibre-portable-installer-9.20.0.exe', 'calibre-9.20.0-x86_64.txz', 'calibre-9.20.0-arm64.txz', 'calibre-9.20.0.tar.xz'],
   };
 
   for (const base of entries) {

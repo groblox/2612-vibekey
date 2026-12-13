@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { containedEnv, ensureContainedDirs, guardRegistry, type RegRunner } from './contain.js';
-import type { GithubInstallerManifest } from './manifest.js';
+import { expandPlaceholders, type GithubInstallerManifest } from './manifest.js';
 import type { ScriptRunner } from './proc.js';
 import type { RootPaths } from './paths.js';
 
@@ -14,10 +14,7 @@ export function installerEnv(paths: RootPaths, m: GithubInstallerManifest, base:
   const home = installerHome(paths, m.id);
   const vars: Record<string, string> = { home, data: path.join(paths.data, m.id), root: paths.root };
   const env = containedEnv(home, base, platform);
-  for (const [key, value] of Object.entries(m.env ?? {})) {
-    const expanded = value.replace(/\{(home|data|root)\}/g, (_, name: string) => vars[name]!);
-    env[key] = value.startsWith('{') ? path.normalize(expanded) : expanded;
-  }
+  for (const [key, value] of Object.entries(m.env ?? {})) env[key] = expandPlaceholders(value, vars);
   return env;
 }
 
