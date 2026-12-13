@@ -153,7 +153,7 @@ export class Engine {
     this.renameRetryMs = opts.renameRetryMs ?? 250;
     this.runScript = opts.runScript ?? runScript;
     this.reg = opts.reg;
-    this.modelPlaces = opts.modelPlaces ?? modelPlaces(this.env, this.platform);
+    this.modelPlaces = opts.modelPlaces ?? [path.join(this.paths.data, 'llama-cpp'), ...modelPlaces(this.env, this.platform)];
     this.catalogCache = this.readCatalog();
     this.updates = loadUpdateCache(this.updatesFile);
     if (!opts.readOnly) this.cleanStaging();
@@ -673,8 +673,8 @@ export class Engine {
   private async downloadModel(spec: ModelSpec, stage: string, ready: string, progress: ProgressFn): Promise<void> {
     const file = urlFileName(spec.url);
     const dl = path.join(stage, 'download');
-    // For a moment the archive, its plain tar and the files exist side by side.
-    const need = spec.size + 2 * Object.values(spec.files).reduce((n, f) => n + f.size, 0);
+    // For a moment the archive, its plain tar and the files exist side by side; of a plain file, two copies.
+    const need = spec.size + (spec.files[file] ? 1 : 2) * Object.values(spec.files).reduce((n, f) => n + f.size, 0);
     const disk = await fs.promises.statfs(stage);
     const free = disk.bavail * disk.bsize;
     if (free < need) throw new Error(`${spec.name} needs about ${Math.ceil(need / 1e6)} MB of free space while it installs, and this drive has ${Math.floor(free / 1e6)} MB.`);

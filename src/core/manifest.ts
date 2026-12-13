@@ -22,9 +22,11 @@ export type LaunchSpec =
   | { kind: 'static'; path: string; isolated?: boolean }
   | { kind: 'url'; url: string }
   /** A page of the launcher itself that drives the program at `path`. */
-  | { kind: 'view'; view: (typeof VIEWS)[number]; path: string };
+  | { kind: 'view'; view: ViewName; path: string };
 
-const VIEWS = ['voice'] as const;
+const VIEWS = ['picture', 'voice'] as const;
+/** Pages of the launcher that a package can be behind. */
+export type ViewName = (typeof VIEWS)[number];
 
 /** File name -> what it must be. */
 export type ModelFiles = Record<string, { size: number; sha256: string }>;
@@ -300,7 +302,7 @@ function validateLaunch(v: unknown, errors: string[]): LaunchSpec | undefined {
     case 'view': {
       const p = relCheck(v.path, 'launch.path');
       if (!(VIEWS as readonly unknown[]).includes(v.view)) errors.push(`launch.view: must be one of ${VIEWS.join(' | ')}`);
-      return p ? { kind: 'view', view: v.view as (typeof VIEWS)[number], path: p } : undefined;
+      return p ? { kind: 'view', view: v.view as ViewName, path: p } : undefined;
     }
     default:
       errors.push('launch.kind: must be one of exe | command | static | url | view');

@@ -232,7 +232,7 @@ describe('static app hosting (/app/<id>/)', () => {
     fs.writeFileSync(path.join(root, 'secret.txt'), 'top secret');
     fs.writeFileSync(path.join(root, 'Catalog', 'test.json'), JSON.stringify({ entries: [{ id: 'site', name: 'Site', description: 'd', category: 'AI & Dev', type: 'local-app', mode: 'copy', source: { path: 'site' }, launch: { kind: 'static', path: 'index.html' } }] }));
     await post('/api/catalogs', { name: 'test', enabled: true });
-    await waitJob((await (await post('/api/install/site')).json()).id);
+    expect(await waitJob((await (await post('/api/install/site')).json()).id)).toMatchObject({ status: 'done' });
   }
 
   it('serves installed apps sandboxed, and launch resolves to the served URL', async () => {

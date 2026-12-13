@@ -20,8 +20,8 @@ const TARGETS = [['win32', 'x64'], ['darwin', 'arm64'], ['darwin', 'x64']] as co
 const here = entries.filter((m) => forPlatform(m));
 
 describe('starter catalog vs. live GitHub API', () => {
-  it('has 31 entries', () => {
-    expect(entries).toHaveLength(31);
+  it('has 32 entries', () => {
+    expect(entries).toHaveLength(32);
   });
 
   const checkRepo = async (m: PackageManifest, license: boolean) => {

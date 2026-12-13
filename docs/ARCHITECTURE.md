@@ -24,6 +24,8 @@ The server and the CLI are thin front ends over one `Engine`. All state is files
 | `core/extract.ts` | zip, tar (gz, bz2, xz), 7z, dmg, msi, gzip; all the archive safety rules |
 | `core/models.ts` | Large model files: finding copies on the computer, checking and listing them |
 | `core/voice.ts` | Speech to text |
+| `core/picture.ts` | What is in a picture |
+| `core/viewapp.ts` | Shared by `voice.ts` and `picture.ts`: is the package behind a page complete, and where its files go |
 | `core/convert.ts` | Files into other formats: which tool does what, and running it |
 | `core/paths.ts` | Root detection, folder layout, path safety |
 | `core/gitguard.ts` | Keeps local edits safe on git update and rollback |
@@ -100,7 +102,7 @@ Unpacking depends on the file name: `.zip`, `.tar`, `.tar.gz`; `.tar.bz2` (turne
 | `command` | A bare command such as `npm`, run in the app folder |
 | `static` | Served at `/app/<id>/` under a `sandbox` CSP, or with `isolated: true` on its own port |
 | `url` | Open in the browser |
-| `view` | A page of the launcher that drives the program at `path` (Voice to text) |
+| `view` | A page of the launcher that drives the program at `path` (Voice to text, Picture ID) |
 
 - With `openUrl`, a page that already answers is just opened, so a second server is not started. Otherwise VibeKey starts the program and opens the page when it answers.
 - The environment is the launcher's own, plus `VIBEKEY_*`, plus the manifest's `env`.
@@ -118,6 +120,16 @@ Ports: launcher 4490; isolated static apps 4600–4899 (stable per app, so brows
 - The recording sits in `Data/<id>/.tmp/` and is deleted when done. Leftovers from a crash go after a day. Transcripts stay in memory only.
 - The program is started in `Data/<id>` with relative paths, because it does not handle every character a root path may contain.
 - It buffers its output when piped, so text and progress arrive in steps of about 4 KB.
+
+## Picture ID
+
+`picture.ts` starts llama.cpp's `llama-server` with a vision model and asks it over HTTP. Loading the model takes seconds, so the server is kept for five minutes after the last question, then ended. One question at a time, and each stands alone: the model does not see earlier answers.
+
+- It listens on a free port of `127.0.0.1` with a random key, has no chat page, and runs with `--offline`.
+- If it ends while loading or answering, it is started once more on the processor alone. That covers too little graphics memory and bad drivers.
+- It is ended before its package is installed, updated, rolled back or removed, because Windows locks a running program. If VibeKey is killed, the server empties its own memory a minute later than it would have been ended.
+- The page sends a JPEG of at most 1024 dots across for a name and 1600 for a question, since time grows with size. Kinds the browser cannot read go through `convert.ts` first.
+- "Show where" asks for boxes as JSON, in steps of a thousandth of the picture. `parseBoxes` also copes with an answer that was cut off.
 
 ## Convert files
 
@@ -150,10 +162,13 @@ Served by `server.ts`. Every `POST` needs the header `X-VibeKey: 1`.
 | POST | `/api/inspect`, `/api/add` | Add from GitHub |
 | GET | `/api/voice` | Is speech to text ready, and what a set-up would use |
 | POST | `/api/transcribe` | The body is the recording. Starts a job with a `transcript` |
+| GET | `/api/picture` | Is Picture ID ready, and what a set-up would use |
+| POST | `/api/picture` | The body is a JPEG or PNG. `?ask=` or `?find=` for more than its name. Starts a job with an `answer` |
+| POST | `/api/picture-read?name=` | Any picture in, JPEG or PNG out |
 | GET, POST | `/api/convert` | The table of formats; or `?name=&to=` with the file as the body, which starts a job with `made` |
 | GET | `/api/converted/<name>` | Download a result |
 | POST | `/api/open-converted` | Show the results folder |
-| POST | `/api/stop/<job>` | Stop a transcription or conversion |
+| POST | `/api/stop/<job>` | Stop a transcription, conversion or answer |
 
 Jobs are held in memory, the newest 100.
 
@@ -178,6 +193,7 @@ No framework and no build step.
 | `halftone.js` | Draws those emoji as the dotted picture on a canvas, once per page, size and theme |
 | `dom.js` | Helpers shared by the pages |
 | `convert.js` | The Convert files page |
+| `picture.js` | The Picture ID page |
 | `voice.js` | Recording, decoding to WAV, paragraphs and subtitles for the Voice to text page |
 | `theme.js` | Sets light or dark before the first paint. Follows the system until a choice is stored in the browser |
 

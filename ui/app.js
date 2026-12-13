@@ -5,6 +5,7 @@ import { convertPage } from './convert.js';
 import { $, api, count, el, fmtBytes } from './dom.js';
 import { appEmoji, appIcon, categoryEmoji, icon } from './glyphs.js';
 import { halftone } from './halftone.js';
+import { picturePage } from './picture.js';
 import { clock, paragraphs, record, subtitles, toWav } from './voice.js';
 
 const state = {
@@ -12,7 +13,7 @@ const state = {
   view: 'discover',
   category: 'all',
   app: null, // id of the app whose page is open
-  page: null, // 'convert' or 'voice' while that page is open
+  page: null, // 'convert', 'picture' or 'voice' while that page is open
   query: '',
   jobs: new Map(), // appId -> { jobId, progress, done }
   failures: new Map(), // appId -> message of the last failed install or update
@@ -380,7 +381,9 @@ function renderApp(a) {
 
 // ───────────── rendering: Voice to text ─────────────
 
-const voiceApp = () => apps().find((a) => a.manifest.launch?.kind === 'view' && a.manifest.launch.view === 'voice');
+/** The app behind one of the launcher's own pages. */
+const appFor = (view) => apps().find((a) => a.manifest.launch?.kind === 'view' && a.manifest.launch.view === view);
+const voiceApp = () => appFor('voice');
 
 async function loadVoice() {
   try {
@@ -555,16 +558,21 @@ function discardRecording() {
   render();
 }
 
-PAGES.convert = convertPage({
+const context = (page) => ({
   apps,
   byId,
+  app: () => appFor(page),
+  about: (a) => go({ app: a.id }),
+  active: () => state.page === page,
   installing: (id) => state.jobs.has(id),
   install: (a) => startJob(a, 'install'),
   jobBlock: (a) => jobBlock(a),
-  redraw: () => state.page === 'convert' && render(),
+  redraw: () => state.page === page && render(),
   note,
   toast,
 });
+PAGES.convert = convertPage(context('convert'));
+PAGES.picture = picturePage(context('picture'));
 PAGES.voice = {
   title: () => voiceApp().manifest.name,
   available: () => !!voiceApp(),

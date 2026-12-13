@@ -700,6 +700,176 @@
           "launch": { "kind": "exe", "path": "**/LibreOffice.app/Contents/MacOS/soffice", "args": ["-env:UserInstallation={dataUrl}/profile"] }
         }
       }
+    },
+    {
+      "id": "picture-id",
+      "name": "Picture ID",
+      "description": "Says what is in a picture, answers questions about it, and shows where something is in it. Runs on this computer and needs no internet once installed.",
+      "category": "Productivity",
+      "type": "download",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-win-vulkan-x64.zip",
+      "version": "b13171",
+      "sha256": "71436f810fce3195ce5f90603184cc14da31f5401c60d1624ef8c723ff74a0cd",
+      "launch": {
+        "kind": "view",
+        "view": "picture",
+        "path": "**/llama-server.exe"
+      },
+      "homepage": "https://huggingface.co/Qwen/Qwen3.5-2B",
+      "license": "MIT, model Apache-2.0",
+      "tags": [
+        "images",
+        "photos",
+        "vision",
+        "identify",
+        "ai",
+        "qwen",
+        "offline"
+      ],
+      "offlineNote": "Nothing: it works offline as installed.",
+      "models": [
+        {
+          "name": "Qwen3.5 2B image reader",
+          "folder": "reader",
+          "url": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/mmproj-F16.gguf",
+          "size": 668227264,
+          "sha256": "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7",
+          "files": {
+            "mmproj-F16.gguf": {
+              "size": 668227264,
+              "sha256": "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7"
+            }
+          },
+          "alternatives": [
+            {
+              "name": "Qwen3.5 2B image reader (BF16)",
+              "files": {
+                "mmproj-F16.gguf": {
+                  "size": 671372992,
+                  "sha256": "f17196c0d8fc756bc65be60075bd4a359917eee8a438505639511727c585d3c2"
+                }
+              }
+            },
+            {
+              "name": "Qwen3.5 2B image reader (BF16, LM Studio)",
+              "files": {
+                "mmproj-F16.gguf": {
+                  "size": 671372416,
+                  "sha256": "31a8b681d34e70eaef158f7bacf1bc726a7a29babd185119ab3ebf402890dfbc"
+                }
+              }
+            },
+            {
+              "name": "Qwen3.5 2B image reader (F16, bartowski)",
+              "files": {
+                "mmproj-F16.gguf": {
+                  "size": 668227136,
+                  "sha256": "044a0ea136cca70711ae16e23b24d754b44eab6f2462d187aee4d7c7a9503d36"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Qwen3.5 2B",
+          "folder": "qwen",
+          "url": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf",
+          "size": 1280835840,
+          "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+          "files": {
+            "Qwen3.5-2B-Q4_K_M.gguf": {
+              "size": 1280835840,
+              "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+            }
+          },
+          "alternatives": [
+            {
+              "name": "Qwen3.5 2B (UD-Q4_K_XL)",
+              "files": {
+                "Qwen3.5-2B-Q4_K_M.gguf": {
+                  "size": 1339752704,
+                  "sha256": "0af96165ea615bea39a04118d63f0b6d35908aea850ee4a51aa6151d851b8b35"
+                }
+              }
+            },
+            {
+              "name": "Qwen3.5 2B (Q4_K_M, LM Studio)",
+              "files": {
+                "Qwen3.5-2B-Q4_K_M.gguf": {
+                  "size": 1270808032,
+                  "sha256": "0bfe35afc9f05b7fac3fa04925e051ac7939a42a8a17ea11afc99701bea826cc"
+                }
+              }
+            },
+            {
+              "name": "Qwen3.5 2B (Q4_K_M, bartowski)",
+              "files": {
+                "Qwen3.5-2B-Q4_K_M.gguf": {
+                  "size": 1396198496,
+                  "sha256": "57a1085840f497d764a7fc5d346922dbde961efb54cc792ea81d694fd846a1d8"
+                }
+              }
+            },
+            {
+              "name": "Qwen3.5 2B (Q5_K_M)",
+              "files": {
+                "Qwen3.5-2B-Q4_K_M.gguf": {
+                  "size": 1435238656,
+                  "sha256": "1885b3a9195f8cc09da9a7a7a75afdc1e8d5cbf9fc4a499c3961dddea37098ac"
+                }
+              }
+            },
+            {
+              "name": "Qwen3.5 2B (Q6_K)",
+              "files": {
+                "Qwen3.5-2B-Q4_K_M.gguf": {
+                  "size": 1574961408,
+                  "sha256": "fc90339420b4298887aafb307a4291c55440b730133bbffe6ba9630503dcb548"
+                }
+              }
+            },
+            {
+              "name": "Qwen3.5 2B (Q8_0)",
+              "files": {
+                "Qwen3.5-2B-Q4_K_M.gguf": {
+                  "size": 2012012800,
+                  "sha256": "1b04acba824817554f4ce23639bc8495ff70453b8fcb047900c731521021f2c1"
+                }
+              }
+            },
+            {
+              "name": "Qwen3.5 2B (Q8_0, LM Studio)",
+              "files": {
+                "Qwen3.5-2B-Q4_K_M.gguf": {
+                  "size": 2012012000,
+                  "sha256": "30d5d309e77d48b44325fe8eee08f4201f99687752f9a4a77fa66498457b45f4"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "platforms": {
+        "win32": {},
+        "darwin-arm64": {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-macos-arm64.tar.gz",
+          "sha256": "2aabc6be47f7287c30c734c6af2118a765b8e1db17bde84af3a34c134561d84b",
+          "launch": {
+            "kind": "view",
+            "view": "picture",
+            "path": "**/llama-server"
+          }
+        },
+        "darwin-x64": {
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-macos-x64.tar.gz",
+          "sha256": "bae9cd399cb4d676a85c736edbc7c0ef4e186a5be615efd0b8d17bdaaff04b86",
+          "launch": {
+            "kind": "view",
+            "view": "picture",
+            "path": "**/llama-server"
+          }
+        }
+      }
     }
   ]
 }
