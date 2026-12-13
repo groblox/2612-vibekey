@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Map · VibeKey</title>
+  <link rel="stylesheet" href="vendor/maplibre-gl.css">
+  <link rel="stylesheet" href="map.css">
+  <script src="theme.js"></script>
+  <script type="module" src="map.js"></script>
+</head>
+<body>
+  <div id="map" aria-label="Map"></div>
+  <form id="find" role="search">
+    <label for="query">Find a town, street or place</label>
+    <input id="query" type="search" autocomplete="off" spellcheck="false" aria-controls="found">
+    <p id="note" role="status" hidden></p>
+    <ul id="found" hidden></ul>
+  </form>
+</body>
+</html>

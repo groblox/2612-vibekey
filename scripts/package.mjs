@@ -52,6 +52,7 @@ function assets(nodeDir) {
   const licenses = [['Node.js', path.join(nodeDir, 'LICENSE')], ...['yauzl', 'pend'].map((n) => [n, `node_modules/${n}/LICENSE`])];
   const text = path.join(work, 'licenses.txt');
   fs.writeFileSync(text, licenses.map(([n, f]) => `${n}\n${'='.repeat(n.length)}\n\n${fs.readFileSync(f, 'utf8').trim()}\n`).join('\n\n'));
+  fs.appendFileSync(text, `\n\n${fs.readFileSync('ui/vendor/LICENSES.txt', 'utf8')}`);
   const out = { 'ui/licenses.txt': text };
   for (const dir of ['ui', 'Catalog']) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true, recursive: true })) {

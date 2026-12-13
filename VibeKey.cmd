@@ -10,7 +10,7 @@ if exist "%~dp0Runtime\node\node.exe" set "PATH=%~dp0Runtime\node;%PATH%"
 
 where node >nul 2>nul
 if errorlevel 1 (
-  echo VibeKey needs Node.js 20 or newer. Install it from https://nodejs.org
+  echo VibeKey needs Node.js 22.13 or newer. Install it from https://nodejs.org
   echo or unzip a portable Node build into "%~dp0Runtime\node\" so this folder stays self-contained.
   pause
   exit /b 1

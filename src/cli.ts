@@ -319,10 +319,13 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
         if (open) {
           const m = s.maps.find((x) => [x.id, x.name.toLowerCase(), x.file].includes(wanted));
           if (!m) throw new Error(s.maps.length ? `Choose one of: ${s.maps.map((x) => x.id).join(', ')}` : 'No maps are downloaded yet. Get one with `vibekey maps <place>`.');
-          const url = await maps.open(m.file);
+          const at = await maps.open(m.file);
+          const srv = at.startsWith('/') ? await startServer({ engine, port: 0 }) : null;
+          const url = (srv?.url ?? '') + at;
           openUi(url, false);
           io.out(`${m.name} is at ${url}\nPress Ctrl+C to stop.`);
           await new Promise<void>((resolve) => process.once('SIGINT', () => resolve()));
+          await srv?.close();
           await maps.close();
           return 0;
         }
@@ -335,7 +338,7 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
         const place = s.places.find((p) => p.id === wanted || p.name.toLowerCase() === wanted);
         if (!place) throw new Error(s.error ?? `No map called "${wanted}". \`vibekey maps\` lists them.`);
         const got = await maps.get(place.id, { onProgress: progressPrinter(io, place.id) });
-        io.out(`${got.name} is ready: ${path.join(maps.dir, got.file)}`);
+        io.out(`${got.name} is ready: ${maps.pathOf(got.file)}`);
         return 0;
       }
       case 'convert': {

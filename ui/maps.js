@@ -1,4 +1,5 @@
-// The Maps page: download a country or a larger area, then open it without internet.
+// The Maps page: download a US state, a country or a larger area, then open it without internet. States are shown by
+// map.js, the others by Kiwix.
 
 import { $, api, el, fmtBytes } from './dom.js';
 import { icon } from './glyphs.js';
@@ -13,6 +14,8 @@ function remaining(seconds) {
   if (seconds < 90 * 60) return `about ${Math.round(seconds / 60)} minutes left`;
   return `about ${Math.round(seconds / 3600)} hours left`;
 }
+
+const isState = (map) => map.id.startsWith('us-');
 
 export function mapsPage(ctx) {
   let status = null; // what /api/maps says
@@ -74,7 +77,7 @@ export function mapsPage(ctx) {
   }
 
   function progressText({ phase, message, received, total } = {}) {
-    if (phase === 'setup') return message ? `Installing Kiwix: ${message}` : 'Installing Kiwix…';
+    if (phase === 'setup') return `${message ?? 'Setting up'}${total ? `, ${Math.floor((received / total) * 100)}%` : '…'}`;
     if (phase === 'verify') return `Checking the download, ${Math.floor((received / total) * 100)}%`;
     if (phase !== 'download') return 'Starting…';
     if (!job.since) Object.assign(job, { since: Date.now(), from: received });
@@ -101,9 +104,9 @@ export function mapsPage(ctx) {
     opening = true;
     ctx.redraw();
     try {
-      const kiwix = ctx.byId('kiwix');
-      if (!kiwix.installed) await ctx.install(kiwix);
-      if (ctx.byId('kiwix').installed) await post(`map-open/${encodeURIComponent(map.file)}`);
+      const kiwix = () => isState(map) || ctx.byId('kiwix')?.installed;
+      if (!kiwix() && ctx.byId('kiwix')) await ctx.install(ctx.byId('kiwix'));
+      if (kiwix()) await post(`map-open/${encodeURIComponent(map.file)}`);
     } catch (e) {
       ctx.toast(e.message, true);
     }
@@ -195,7 +198,7 @@ export function mapsPage(ctx) {
     const typed = $('#map-find')?.value ?? '';
     $('#eyebrow').replaceChildren('Maps');
     $('#headline').textContent = 'Keep maps that work without internet.';
-    $('#lede').textContent = 'Street maps of any country, from OpenStreetMap. Their search finds towns, not street addresses, and they do not give directions.';
+    $('#lede').textContent = 'Street maps of US states and of every country, from OpenStreetMap. They do not give directions.';
     $('#lede').hidden = false;
     $('#head-actions').replaceChildren();
     if (!status) {
@@ -207,18 +210,19 @@ export function mapsPage(ctx) {
     $('#page').replaceChildren(
       ...[
         failure && !parts.some((p) => p.id === failure.place) && el('p', { class: 'failure', role: 'alert', text: failure.text }),
-        (job || parts.length > 0 || status.maps.length > 0) && el('section', { class: 'files', id: 'maps-here' }, el('div', { class: 'files-head' }, el('h2', { class: 'section', text: 'On this drive' })), el('ul', {}, job && coming(), parts.map(paused), status.maps.map(here)), status.maps.length > 0 && el('p', { class: 'dim', id: 'map-tip', text: 'To find a town in an open map, type its name at the top and pick it from the list that appears. Then zoom in.' })),
+        (job || parts.length > 0 || status.maps.length > 0) && el('section', { class: 'files', id: 'maps-here' }, el('div', { class: 'files-head' }, el('h2', { class: 'section', text: 'On this drive' })), el('ul', {}, job && coming(), parts.map(paused), status.maps.map(here)), status.maps.filter(isState).length > 1 && el('p', { class: 'dim', id: 'map-together', text: 'Your states open together, as one map.' }), status.maps.some((m) => !isState(m)) && el('p', { class: 'dim', id: 'map-tip', text: 'To find a town in the map of a country, type its name at the top and pick it from the list that appears. Then zoom in.' })),
         el(
           'section',
           { class: 'files', id: 'maps-offered' },
           el('div', { class: 'files-head' }, el('h2', { class: 'section', text: 'Download a map' }), el('span', { class: 'to', text: `${fmtBytes(status.freeBytes)} free` })),
           status.error && el('p', { class: 'failure', id: 'map-offline', role: 'alert' }, `${status.error} `, act('Try again', 'list of maps', () => load(true), loading)),
-          status.places.length > 0 && el('div', { class: 'asking' }, el('label', { for: 'map-find', text: 'Country, or a US state' }), el('input', { type: 'search', id: 'map-find', value: typed, autocomplete: 'off', spellcheck: 'false', oninput: filter })),
-          list('Larger areas', status.places.filter((p) => p.area)),
-          list('Countries', status.places.filter((p) => !p.area)),
-          el('p', { class: 'dim', id: 'map-none', hidden: true, text: 'No map matches. Maps cover whole countries, so look for the country a place is in.' }),
+          status.places.length > 0 && el('div', { class: 'asking' }, el('label', { for: 'map-find', text: 'US state or country' }), el('input', { type: 'search', id: 'map-find', value: typed, autocomplete: 'off', spellcheck: 'false', oninput: filter })),
+          list('US states', status.places.filter((p) => p.group === 'state')),
+          list('Larger areas', status.places.filter((p) => p.group === 'area')),
+          list('Countries', status.places.filter((p) => p.group === 'country')),
+          el('p', { class: 'dim', id: 'map-none', hidden: true, text: 'No map matches. Look for the state or country a place is in.' }),
         ),
-        !kiwix.installed && el('p', { class: 'dim', text: 'The first download also installs Kiwix, the program that shows the maps.' }),
+        kiwix && !kiwix.installed && el('p', { class: 'dim', text: 'The first map of a country also installs Kiwix, the program that shows it.' }),
       ].filter(Boolean),
     );
     if (status.places.length) filter();
@@ -226,5 +230,5 @@ export function mapsPage(ctx) {
     return ['🗺️'];
   }
 
-  return { title: () => 'Maps', available: () => !!ctx.byId('kiwix'), enter: () => load(), render, busy: () => !!job, drop: () => undefined };
+  return { title: () => 'Maps', available: () => true, enter: () => load(), render, busy: () => !!job, drop: () => undefined };
 }

@@ -206,7 +206,7 @@ code { padding: 1px 5px; border-radius: 3px; background: var(--hi); font: .86em 
 .places .name { overflow-wrap: anywhere; }
 .places .size { color: var(--dim); font-variant-numeric: tabular-nums; }
 .places li > :last-child { justify-self: end; }
-#map-tip { margin-top: 12px; }
+:is(#map-tip, #map-together) { margin-top: 12px; }
 #map-offline { margin-top: 12px; }
 
 /* ---- Middle: Picture ID ---- */

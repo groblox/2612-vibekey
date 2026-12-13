@@ -13,7 +13,7 @@ fail() {
   exit 1
 }
 
-command -v node >/dev/null 2>&1 || fail "VibeKey needs Node.js 20 or newer. Install it from https://nodejs.org, or unzip the macOS build into $PWD/Runtime/node-mac/"
+command -v node >/dev/null 2>&1 || fail "VibeKey needs Node.js 22.13 or newer. Install it from https://nodejs.org, or unzip the macOS build into $PWD/Runtime/node-mac/"
 
 node scripts/ensure-build.mjs || fail "VibeKey could not be built. See the messages above."
 

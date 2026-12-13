@@ -1,0 +1,19 @@
+:root { --ink: #222; --dim: #666; --paper: #f7f6f2; --rule: #d5d3cc; --hi: #e9e7e0; color-scheme: light; }
+[data-theme="dark"] { --ink: #eee; --dim: #aaa; --paper: #1f1f1d; --rule: #444; --hi: #333; color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body, #map { height: 100%; margin: 0; }
+body, button, input { color: var(--ink); font: 400 16px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif; }
+#find { position: absolute; top: 10px; left: 10px; display: flex; flex-direction: column; width: min(360px, calc(100vw - 70px)); max-height: calc(100vh - 60px); border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); }
+#find label { padding: 8px 12px 0; font-size: .85rem; color: var(--dim); }
+#query { min-height: 40px; padding: 4px 12px 8px; border: 0; background: none; }
+#find:focus-within { outline: 2px solid var(--ink); }
+#query:focus { outline: none; }
+#note { margin: 0; padding: 8px 12px; border-top: 1px solid var(--rule); color: var(--dim); font-size: .92rem; }
+#found { margin: 0; padding: 0; overflow-y: auto; border-top: 1px solid var(--rule); list-style: none; }
+#found button { display: block; width: 100%; padding: 8px 12px; border: 0; background: none; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+#found button:is(:hover, :focus-visible) { background: var(--hi); outline: none; }
+#found small { display: block; font-size: .85rem; color: var(--dim); }
+[hidden] { display: none !important; }
+[data-theme="dark"] .maplibregl-ctrl-attrib, [data-theme="dark"] .maplibregl-ctrl-scale { background: var(--paper); color: var(--ink); }
+[data-theme="dark"] .maplibregl-ctrl-attrib a { color: var(--ink); }
+[data-theme="dark"] .maplibregl-ctrl-group { background: #ddd; }
