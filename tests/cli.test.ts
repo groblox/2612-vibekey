@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runCli } from '../src/cli.js';
-import { cleanupTmp, makeRoot, releaseManifest, tmpDir } from './helpers/env.js';
+import { APPS, cleanupTmp, makeRoot, releaseManifest, tmpDir } from './helpers/env.js';
 import { MockGithub } from './helpers/mockgithub.js';
 import { makeZip } from './helpers/zip.js';
 
@@ -59,7 +59,7 @@ describe('vibekey CLI', () => {
     const inst = await cli(r, 'install', 'tool');
     expect(inst.code).toBe(0);
     expect(inst.out).toContain('Installed Tool v1');
-    expect(fs.readFileSync(path.join(r, 'Apps', 'tool', 'tool.exe'), 'utf8')).toBe('EXE-v1');
+    expect(fs.readFileSync(path.join(r, APPS, 'tool', 'tool.exe'), 'utf8')).toBe('EXE-v1');
 
     publish('v2');
     const chk = JSON.parse((await cli(r, 'check-updates', '--json')).out);
@@ -71,7 +71,7 @@ describe('vibekey CLI', () => {
     expect((await cli(r, 'update', '--all')).out).toContain('Everything is up to date');
 
     expect((await cli(r, 'rollback', 'tool')).out).toContain('back to v1');
-    expect(fs.readFileSync(path.join(r, 'Apps', 'tool', 'tool.exe'), 'utf8')).toBe('EXE-v1');
+    expect(fs.readFileSync(path.join(r, APPS, 'tool', 'tool.exe'), 'utf8')).toBe('EXE-v1');
     expect((await cli(r, 'update', 'tool')).out).toContain('v1 → v2');
 
     expect((await cli(r, 'remove', 'tool')).out).toContain('Removed Tool');
@@ -121,7 +121,7 @@ describe('vibekey CLI', () => {
     const saved = await cli(r, 'add-github', 'me/site', '--install');
     expect(saved.code).toBe(0);
     expect(fs.existsSync(path.join(r, 'Catalog', 'user', 'site.json'))).toBe(true);
-    expect(fs.readFileSync(path.join(r, 'Apps', 'site', 'index.html'), 'utf8')).toBe('hi');
+    expect(fs.readFileSync(path.join(r, APPS, 'site', 'index.html'), 'utf8')).toBe('hi');
     expect((await cli(r, 'list', '--installed')).out).toMatch(/site/);
   });
 
@@ -132,10 +132,10 @@ describe('vibekey CLI', () => {
     expect(healthy.code).toBe(0);
     expect(healthy.out).toMatch(/Apps:\s+1 checked, 0 broken/);
 
-    fs.rmSync(path.join(r, 'Apps', 'tool', 'tool.exe'));
-    fs.mkdirSync(path.join(r, 'Apps', 'stray'));
+    fs.rmSync(path.join(r, APPS, 'tool', 'tool.exe'));
+    fs.mkdirSync(path.join(r, APPS, 'stray'));
     // things a normal engine start would tidy up or create
-    const stale = path.join(r, 'Apps', '.staging', 'stale');
+    const stale = path.join(r, APPS, '.staging', 'stale');
     fs.mkdirSync(stale, { recursive: true });
     const old = new Date(Date.now() - 3 * 3600_000);
     fs.utimesSync(stale, old, old);
@@ -159,7 +159,7 @@ describe('vibekey CLI', () => {
 
     expect(fs.existsSync(stale)).toBe(true);
     expect(fs.existsSync(path.join(r, 'Data'))).toBe(false);
-    expect(fs.readdirSync(path.join(r, 'Apps', 'stray'))).toEqual([]);
+    expect(fs.readdirSync(path.join(r, APPS, 'stray'))).toEqual([]);
   });
 
   it('pin/unpin, catalog toggles, health, export/import', async () => {
@@ -184,6 +184,6 @@ describe('vibekey CLI', () => {
     const fresh = root();
     const imp = await cli(fresh, 'import', file, '--install');
     expect(imp.code).toBe(0);
-    expect(fs.existsSync(path.join(fresh, 'Apps', 'tool', 'tool.exe'))).toBe(true);
+    expect(fs.existsSync(path.join(fresh, APPS, 'tool', 'tool.exe'))).toBe(true);
   });
 });

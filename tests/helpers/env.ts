@@ -4,7 +4,11 @@ import path from 'node:path';
 import { Engine, type EngineOptions } from '../../src/core/engine.js';
 import { GithubClient } from '../../src/core/github.js';
 import type { PackageManifest } from '../../src/core/manifest.js';
+import { appsDirName } from '../../src/core/paths.js';
 import type { MockGithub } from './mockgithub.js';
+
+/** Where installs land on the machine running the tests. */
+export const APPS = appsDirName();
 
 const made: string[] = [];
 

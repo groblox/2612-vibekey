@@ -7,6 +7,7 @@ import { Engine, type Progress } from './core/engine.js';
 import { inspectGithub } from './core/inspect.js';
 import { launchApp, openFolder, browserCommand } from './core/launch.js';
 import { detectRoot } from './core/paths.js';
+import { serveIsolated } from './core/staticserve.js';
 import { defaultSpawner } from './core/proc.js';
 import { startServer } from './server/server.js';
 
@@ -78,6 +79,13 @@ function progressPrinter(io: CliIO, prefix = ''): (p: Progress) => void {
 }
 
 function openUi(url: string, appMode: boolean): void {
+  if (process.platform === 'darwin' && appMode) {
+    const browser = ['/Applications/Google Chrome.app', '/Applications/Microsoft Edge.app'].find((c) => fs.existsSync(c));
+    if (browser) {
+      defaultSpawner('open', ['-na', browser, '--args', `--app=${url}`, '--window-size=1280,820'], {});
+      return;
+    }
+  }
   if (process.platform === 'win32' && appMode) {
     const pf = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter(Boolean) as string[];
     const candidates = pf.flatMap((b) => [
@@ -234,8 +242,15 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
         return 0;
       }
       case 'launch': {
-        const plan = await launchApp(engine, need('id')[0]!, {});
+        let serving: string | undefined;
+        const plan = await launchApp(engine, need('id')[0]!, {
+          serveIsolated: async (id, appRoot) => (serving = (await serveIsolated(id, appRoot)).url),
+        });
         io.out(`Launched: ${plan.description}`);
+        if (serving) {
+          io.out(`Serving at ${serving} — press Ctrl+C to stop.`);
+          await new Promise<void>((resolve) => process.once('SIGINT', () => resolve()));
+        }
         return 0;
       }
       case 'open': {

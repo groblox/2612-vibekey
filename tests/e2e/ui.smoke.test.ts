@@ -5,9 +5,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CATEGORIES } from '../../src/core/manifest.js';
 import type { Spawner } from '../../src/core/proc.js';
 import { startServer, type RunningServer } from '../../src/server/server.js';
-import { cleanupTmp, makeEngine, tmpDir } from '../helpers/env.js';
+import { APPS, cleanupTmp, makeEngine, tmpDir } from '../helpers/env.js';
 import { MockGithub } from '../helpers/mockgithub.js';
 import { makeZip } from '../helpers/zip.js';
+import { assertManifest, forPlatform } from '../../src/core/manifest.js';
+import { programDir } from '../../src/core/paths.js';
 
 const mock = new MockGithub();
 let srv: RunningServer;
@@ -15,6 +17,8 @@ let browser: Browser;
 let root: string;
 const launched: { file: string; args: string[] }[] = [];
 const shots = path.resolve('test-results');
+/** How many starter entries have a build for the machine running the test. */
+const STARTER = (JSON.parse(fs.readFileSync(path.join(programDir(), 'Catalog', 'starter.json'), 'utf8')) as { entries: unknown[] }).entries.filter((e) => forPlatform(assertManifest(e))).length;
 
 async function launchBrowser(): Promise<Browser> {
   try {
@@ -62,10 +66,10 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     });
 
     await page.goto(srv.url);
-    await expect.poll(() => page.locator('.card').count()).toBe(12);
+    await expect.poll(() => page.locator('.card').count()).toBe(STARTER);
     expect(await page.title()).toBe('VibeKey');
 
-    // ── sidebar: views + all six categories, each populated by the starter catalog
+    // ── sidebar: views + all categories, each populated by the starter catalog
     const views = await page.locator('#nav-views button').allInnerTexts();
     expect(views.map((v) => v.replace(/\s+\d+$/, ''))).toEqual(['Favorites', 'Installed', 'Discover Catalog', 'Updates (0)']);
     const catButtons = await page.locator('#nav-cats button').allInnerTexts();
@@ -77,7 +81,7 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
       expect(new Set(cats)).toEqual(new Set([cat]));
     }
     await page.locator('#nav-cats button[data-cat="all"]').click();
-    expect(await page.locator('.card').count()).toBe(12);
+    expect(await page.locator('.card').count()).toBe(STARTER);
 
     // ── catalog card content
     const rg = page.locator('.card[data-id="ripgrep"]');
@@ -87,7 +91,7 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     expect(await rg.locator('a[data-act="github"]').getAttribute('href')).toBe('https://github.com/BurntSushi/ripgrep');
 
     // ── views
-    for (const [view, expected] of [['favorites', 0], ['installed', 0], ['updates', 0], ['discover', 12]] as const) {
+    for (const [view, expected] of [['favorites', 0], ['installed', 0], ['updates', 0], ['discover', STARTER]] as const) {
       await page.locator(`#nav-views button[data-view="${view}"]`).click();
       expect(await page.locator('.card').count(), view).toBe(expected);
       if (expected === 0) await pw(page.locator('#empty')).toBeVisible();
@@ -97,7 +101,7 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     await page.locator('body').click({ position: { x: 700, y: 400 } });
     await page.keyboard.press('/');
     await pw(page.locator('#search')).toBeFocused();
-    await page.keyboard.type('ripgrep');
+    await page.keyboard.type('gitignore'); // only ripgrep's description says it; macOS also lists ripgrep-all
     expect(await page.locator('.card').count()).toBe(1);
     await page.locator('#search').fill('audio');
     const audio = await page.locator('.card .cat').allInnerTexts();
@@ -107,7 +111,7 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     expect(await page.locator('.card').count()).toBe(0);
     await pw(page.locator('#empty')).toContainText('No apps match');
     await page.locator('#search').fill('');
-    expect(await page.locator('.card').count()).toBe(12);
+    expect(await page.locator('.card').count()).toBe(STARTER);
 
     // ── pin → Favorites
     await page.locator('.card[data-id="fd"] .pin').click();
@@ -144,7 +148,7 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     await pw(page.locator('#dlg-add')).not.toBeVisible();
     const site = page.locator('.card[data-id="site"]');
     await pw(site.getByRole('button', { name: 'Launch' })).toBeVisible({ timeout: 15_000 });
-    expect(fs.readFileSync(path.join(root, 'Apps', 'site', 'index.html'), 'utf8')).toBe('<h1>one</h1>');
+    expect(fs.readFileSync(path.join(root, APPS, 'site', 'index.html'), 'utf8')).toBe('<h1>one</h1>');
 
     // ── Installed view + Launch + Open Folder
     await page.locator('#nav-views button[data-view="installed"]').click();
@@ -154,7 +158,7 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     await pw(page.locator('.toast', { hasText: 'Launched site' })).toBeVisible();
     expect(launched.some((l) => l.args.join(' ').includes(`${srv.url}/app/site/index.html`))).toBe(true);
     await site.getByRole('button', { name: 'Open Folder' }).click();
-    await expect.poll(() => launched.some((l) => l.args.includes(path.join(root, 'Apps', 'site')))).toBe(true);
+    await expect.poll(() => launched.some((l) => l.args.includes(path.join(root, APPS, 'site')))).toBe(true);
     // the static app is really served by VibeKey
     expect(await (await page.request.get(`${srv.url}/app/site/`)).text()).toBe('<h1>one</h1>');
 
@@ -168,7 +172,7 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     await pw(site.locator('.badge')).toHaveText('Update available');
     await site.getByRole('button', { name: 'Update' }).click();
     await pw(page.locator('#nav-views button[data-view="updates"]')).toContainText('Updates (0)', { timeout: 15_000 });
-    expect(fs.readFileSync(path.join(root, 'Apps', 'site', 'index.html'), 'utf8')).toBe('<h1>two</h1>');
+    expect(fs.readFileSync(path.join(root, APPS, 'site', 'index.html'), 'utf8')).toBe('<h1>two</h1>');
     await page.locator('#nav-views button[data-view="installed"]').click();
     await pw(site.locator('.versions')).toContainText('main@2222222');
     await site.getByRole('button', { name: 'More' }).click();
@@ -185,7 +189,7 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
   });
 
   it('lists broken and unreadable installs in the health panel', async () => {
-    fs.mkdirSync(path.join(root, 'Apps', 'leftover-folder'), { recursive: true });
+    fs.mkdirSync(path.join(root, APPS, 'leftover-folder'), { recursive: true });
     const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -201,7 +205,7 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     expect(overflow).toBeLessThanOrEqual(0);
     expect(errors).toEqual([]);
     await page.close();
-    fs.rmSync(path.join(root, 'Apps', 'leftover-folder'), { recursive: true });
+    fs.rmSync(path.join(root, APPS, 'leftover-folder'), { recursive: true });
   });
 
   for (const width of [320, 390]) {

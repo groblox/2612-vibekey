@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { globMatch, globToRegExp, hasGlob, matchAsset } from '../src/core/glob.js';
-import { assertManifest } from '../src/core/manifest.js';
+import { assertManifest, forPlatform } from '../src/core/manifest.js';
 import { programDir } from '../src/core/paths.js';
 
 const a = (name: string) => ({ name, size: 1, browser_download_url: `https://x/${name}` });
@@ -62,12 +62,40 @@ describe('starter catalog asset patterns vs. real release asset names (snapshot 
   };
   const entries = (JSON.parse(fs.readFileSync(path.join(programDir(), 'Catalog', 'starter.json'), 'utf8')) as { entries: unknown[] }).entries.map(assertManifest);
 
-  for (const m of entries) {
-    if (m.type !== 'github-release') continue;
-    it(`${m.id}: pattern "${m.asset.pattern}" resolves to exactly one asset`, () => {
-      const r = matchAsset((real[m.id] ?? []).map(a), m.asset.pattern, m.asset.exclude);
-      expect(r.error).toBeUndefined();
-      expect(r.matches).toHaveLength(1);
-    });
+  // macOS and newer entries, snapshot 2026-12-13.
+  const extra: Record<string, string[]> = {
+    ripgrep: ['ripgrep-16.0.0-aarch64-apple-darwin.tar.gz', 'ripgrep-16.0.0-x86_64-apple-darwin.tar.gz'],
+    jq: ['jq-macos-amd64', 'jq-macos-arm64', 'jq-osx-amd64'],
+    'yt-dlp': ['yt-dlp', 'yt-dlp.tar.gz', 'yt-dlp_macos', 'yt-dlp_macos.zip'],
+    ffmpeg: ['ffmpeg-osx-arm64.zip', 'ffmpeg-osx-x64.zip', 'ffmpeg-windows-x64.zip'],
+    mpv: ['mpv-v0.42.0-macos-15-arm.zip', 'mpv-v0.42.0-macos-15-arm.zip.asc', 'mpv-v0.42.0-macos-15-intel.zip', 'mpv-v0.42.0-macos-26-arm.zip'],
+    localsend: ['LocalSend-1.19.1.dmg', 'LocalSend-CLI-1.19.1-macos-arm-64.tar.gz'],
+    fd: ['fd-v10.5.2-aarch64-apple-darwin.tar.gz', 'fd-v10.5.2-x86_64-apple-darwin.tar.gz'],
+    bottom: ['bottom_aarch64-apple-darwin.tar.gz', 'bottom_x86_64-apple-darwin.tar.gz'],
+    'dosbox-staging': ['dosbox-staging-macOS-v0.83.1.dmg'],
+    pixelorama: ['Pixelorama-Mac.dmg'],
+    dngrep: ['dnGrep.5.1.15.0.ARM64.zip', 'dnGrep.5.1.15.0.x64.zip', 'dnGREP.5.1.15.x64.msi'],
+    'ripgrep-all': ['ripgrep_all-v0.10.10-aarch64-apple-darwin.tar.gz', 'ripgrep_all-v0.10.10-x86_64-apple-darwin.tar.gz'],
+    unsloth: ['Unsloth-Desktop-ARM64.app.tar.gz', 'Unsloth-Desktop-MacOS.dmg', 'Unsloth-Desktop-Windows-ARM64.exe', 'Unsloth-Desktop-Windows-x64.exe', 'Unsloth-Desktop-Windows.exe'],
+    trippy: ['trippy-0.13.0-aarch64-apple-darwin.tar.gz', 'trippy-0.13.0-x86_64-apple-darwin.tar.gz', 'trippy-0.13.0-x86_64-pc-windows-gnu.zip', 'trippy-0.13.0-x86_64-pc-windows-msvc.zip'],
+    gping: ['gping-macOS-arm64.tar.gz', 'gping-macOS-x86_64.tar.gz', 'gping-Windows-msvc-x86_64.zip'],
+    'angry-ip-scanner': ['ipscan-3.12.2-macArm64.zip', 'ipscan-3.12.2-macX86.zip', 'ipscan-3.12.2-setup.exe', 'ipscan-3.12.2-win.exe'],
+    'arduino-ide': ['arduino-ide_2.3.11_macOS_64bit.zip', 'arduino-ide_2.3.11_macOS_arm64.zip', 'arduino-ide_2.3.11_Windows_64bit.zip', 'arduino-ide_2.3.11_Windows_64bit.exe'],
+    esptool: ['esptool-v5.7.0-macos-amd64.tar.gz', 'esptool-v5.7.0-macos-arm64.tar.gz', 'esptool-v5.7.0-windows-amd64.zip'],
+    'meshcore-open': ['meshcore-open-99.0.5+31-macos.zip', 'meshcore-open-99.0.5+31-web.zip', 'meshcore-open-99.0.5+31-windows-x64.zip'],
+    'meshtastic-web': ['build.tar'],
+  };
+
+  for (const base of entries) {
+    for (const [platform, arch] of [['win32', 'x64'], ['darwin', 'arm64'], ['darwin', 'x64']] as const) {
+      const m = forPlatform(base, platform, arch);
+      if (!m || m.type !== 'github-release') continue;
+      it(`${m.id} on ${platform}-${arch}: pattern "${m.asset.pattern}" resolves to exactly one asset`, () => {
+        const names = [...new Set([...(real[m.id] ?? []), ...(extra[m.id] ?? [])])];
+        const r = matchAsset(names.map(a), m.asset.pattern, m.asset.exclude);
+        expect(r.error).toBeUndefined();
+        expect(r.matches).toHaveLength(1);
+      });
+    }
   }
 });

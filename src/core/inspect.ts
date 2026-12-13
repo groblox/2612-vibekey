@@ -31,6 +31,43 @@ export function scoreAsset(name: string): number | null {
   return s;
 }
 
+const MAC_NAME = /(darwin|macos|mac-os|osx|apple|(^|[-_.])mac([-_.]|$)|\.dmg$)/;
+const MAC_ARM = /(arm64|aarch64|apple[-_]?silicon|[-_.]arm([-_.]|$))/;
+const MAC_INTEL = /(x86[-_]64|x86[-_]?32|x64|amd64|intel|64bit|x86)/;
+
+/** Rank release assets as macOS downloads for one CPU. null = not a candidate. */
+export function scoreMacAsset(name: string, arch: 'arm64' | 'x64'): number | null {
+  const n = name.toLowerCase();
+  if (!MAC_NAME.test(n)) return null;
+  if (/(sha256|sha512|checksum|\.sig$|\.asc$|\.pkg$|-pdb|symbols|debug|source|sbom|blockmap|(^|[-_.])ios([-_.]|$))/.test(n)) return null;
+  const archive = /\.(tar\.gz|tgz|zip)$/.test(n);
+  const dmg = n.endsWith('.dmg');
+  // No extension at all means a bare binary, e.g. `jq-macos-arm64`.
+  if (!archive && !dmg && /\.[a-z][a-z0-9]{0,8}$/.test(n)) return null;
+  const arm = MAC_ARM.test(n);
+  const intel = !arm && MAC_INTEL.test(n);
+  // Rosetta runs Intel builds on Apple Silicon, never the reverse.
+  if (arch === 'x64' && arm) return null;
+  let s = arch === 'arm64' ? (arm ? 30 : intel ? -20 : 0) : intel ? 30 : 0;
+  if (n.includes('universal')) s += 25;
+  return s + (archive ? 10 : dmg ? 5 : 8);
+}
+
+/** The asset + launch halves of a manifest for one macOS download. */
+function macVariant(asset: string, tag: string, short: string, isCli: boolean, release: GhRelease) {
+  const lower = asset.toLowerCase();
+  const raw = !/\.(tar\.gz|tgz|zip|dmg)$/.test(lower);
+  let pattern = toPattern(asset, tag);
+  if (matchAsset(release.assets, pattern).asset?.name !== asset) pattern = asset;
+  const bundle = lower.endsWith('.dmg') || lower.includes('.app.') || !isCli;
+  const launch: LaunchSpec = raw
+    ? { kind: 'exe', path: short, ...(isCli ? { args: ['--help'], console: true } : {}) }
+    : bundle
+      ? { kind: 'exe', path: '**/*.app' }
+      : { kind: 'exe', path: `**/${short}`, args: ['--help'], console: true };
+  return { asset: { pattern, ...(raw ? { saveAs: short } : {}) }, launch };
+}
+
 function toPattern(name: string, tag: string): string {
   const noV = tag.replace(/^v/i, '');
   let p = name;
@@ -107,7 +144,7 @@ async function detectRepoKind(gh: GithubClient, repo: string): Promise<{ kind: D
 
 /**
  * Inspect any GitHub repo and generate a ready-to-save manifest.
- * Prefers a Windows portable release asset; otherwise treats it as a vibe-coded web/Node/Python repo.
+ * Uses portable Windows and macOS release assets when there are any; otherwise treats it as a vibe-coded web/Node/Python repo.
  */
 export async function inspectGithub(gh: GithubClient, input: string): Promise<InspectResult> {
   const parsed = parseRepoInput(input);
@@ -146,22 +183,46 @@ export async function inspectGithub(gh: GithubClient, input: string): Promise<In
       .map((a: GhAsset) => ({ a, s: scoreAsset(a.name) }))
       .filter((x): x is { a: GhAsset; s: number } => x.s !== null)
       .sort((x, y) => y.s - x.s || x.a.name.length - y.a.name.length);
-    const best = ranked[0];
-    if (best && best.s > -30) {
+    const best = ranked[0] && ranked[0].s > -30 ? ranked[0] : undefined;
+    let win: { asset: { pattern: string; saveAs?: string }; launch: LaunchSpec } | undefined;
+    if (best) {
       let pattern = toPattern(best.a.name, release.tag_name);
       if (matchAsset(release.assets, pattern).asset?.name !== best.a.name) pattern = best.a.name;
       const isExe = /\.exe$/i.test(best.a.name);
       const exeName = `${short}.exe`;
-      manifest = {
-        ...common,
-        type: 'github-release',
-        repo: repo.full_name,
+      win = {
         asset: { pattern, ...(isExe ? { saveAs: exeName } : {}) },
         launch: isExe ? { kind: 'exe', path: exeName, ...(isCli ? { args: ['--help'], console: true } : {}) } : { kind: 'exe', path: `**/${short}*.exe` },
       };
       if (!isExe) warnings.push(`Launch path "**/${short}*.exe" is a guess — check the executable name inside the archive.`);
       if (ranked.length > 1) warnings.push(`Also available: ${ranked.slice(1, 4).map((r) => r.a.name).join(', ')}`);
-      detection = { kind: 'github-release', reason: `Windows portable asset "${best.a.name}" in release ${release.tag_name}`, candidates: ranked.map((r) => r.a.name) };
+    }
+
+    const macBest = (arch: 'arm64' | 'x64') =>
+      release.assets
+        .map((a: GhAsset) => ({ a, s: scoreMacAsset(a.name, arch) }))
+        .filter((x): x is { a: GhAsset; s: number } => x.s !== null)
+        .sort((x, y) => y.s - x.s || x.a.name.length - y.a.name.length)[0]?.a.name;
+    const arm = macBest('arm64');
+    const intel = macBest('x64');
+    const macArm = arm ? macVariant(arm, release.tag_name, short, isCli, release) : undefined;
+    const macIntel = intel ? macVariant(intel, release.tag_name, short, isCli, release) : undefined;
+
+    const base = win ?? macArm ?? macIntel;
+    if (base) {
+      const platforms = {
+        ...(win ? { win32: {} } : {}),
+        ...(macArm ? { 'darwin-arm64': base === macArm ? {} : macArm } : {}),
+        ...(macIntel ? { 'darwin-x64': base === macIntel ? {} : macIntel } : {}),
+      };
+      manifest = { ...common, type: 'github-release', repo: repo.full_name, ...base, platforms };
+      if (macArm || macIntel) warnings.push(`macOS download: ${[...new Set([arm, intel].filter(Boolean))].join(', ')} — check its launch path too.`);
+      else warnings.push('No macOS download found, so this will only be offered on Windows.');
+      detection = {
+        kind: 'github-release',
+        reason: best ? `Windows portable asset "${best.a.name}" in release ${release.tag_name}` : `macOS asset "${arm ?? intel}" in release ${release.tag_name}`,
+        candidates: best ? ranked.map((r) => r.a.name) : [...new Set([arm, intel].filter((x): x is string => !!x))],
+      };
     }
   }
 

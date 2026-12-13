@@ -4,9 +4,10 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Spawner } from '../src/core/proc.js';
 import { startServer, type RunningServer } from '../src/server/server.js';
-import { cleanupTmp, makeEngine, makeRoot, releaseManifest } from './helpers/env.js';
+import { APPS, cleanupTmp, makeEngine, makeRoot, releaseManifest } from './helpers/env.js';
 import { MockGithub } from './helpers/mockgithub.js';
 import { makeZip } from './helpers/zip.js';
+import { CATEGORIES } from '../src/core/manifest.js';
 
 const mock = new MockGithub();
 beforeAll(async () => {
@@ -74,7 +75,7 @@ describe('API', () => {
 
   it('GET /api/state lists categories, catalogs and apps', async () => {
     const s = await get('/api/state');
-    expect(s.categories).toHaveLength(6);
+    expect(s.categories).toEqual([...CATEGORIES]);
     expect(s.apps).toHaveLength(1);
     expect(s.apps[0]).toMatchObject({ id: 'tool', installed: null, pinned: false, inCatalog: true });
     expect(s.catalogs.map((c: { name: string }) => c.name)).toContain('test');
@@ -88,8 +89,8 @@ describe('API', () => {
     const done = await waitJob(job.id);
     expect(done).toMatchObject({ status: 'done', results: [{ action: 'install', version: 'v1' }] });
     const s = await get('/api/state');
-    expect(s.apps[0].installed).toMatchObject({ version: 'v1', method: 'release', path: 'Apps/tool' });
-    expect(fs.readFileSync(path.join(root, 'Apps', 'tool', 'tool.exe'), 'utf8')).toBe('EXE-v1');
+    expect(s.apps[0].installed).toMatchObject({ version: 'v1', method: 'release', path: `${APPS}/tool` });
+    expect(fs.readFileSync(path.join(root, APPS, 'tool', 'tool.exe'), 'utf8')).toBe('EXE-v1');
   });
 
   it('install errors surface on the job instead of crashing the server', async () => {
@@ -127,10 +128,10 @@ describe('API', () => {
     await waitJob((await (await post('/api/install/tool')).json()).id);
     const plan = await (await post('/api/launch/tool')).json();
     expect(plan).toMatchObject({ kind: 'exe', started: true });
-    expect(spawned[0]?.file).toBe(path.join(root, 'Apps', 'tool', 'tool.exe'));
+    expect(spawned[0]?.file).toBe(path.join(root, APPS, 'tool', 'tool.exe'));
     const f = await (await post('/api/open-folder/tool')).json();
-    expect(f.dir).toBe(path.join(root, 'Apps', 'tool'));
-    expect(spawned.at(-1)?.args).toContain(path.join(root, 'Apps', 'tool'));
+    expect(f.dir).toBe(path.join(root, APPS, 'tool'));
+    expect(spawned.at(-1)?.args).toContain(path.join(root, APPS, 'tool'));
     expect((await post('/api/launch/ghost')).status).toBe(400);
   });
 
@@ -161,7 +162,7 @@ describe('API', () => {
     expect(res.status).toBe(202);
     const body = await res.json();
     expect((await waitJob(body.job.id)).status).toBe('done');
-    expect(fs.existsSync(path.join(root, 'Apps', 'tool-b', 'tool.exe'))).toBe(true);
+    expect(fs.existsSync(path.join(root, APPS, 'tool-b', 'tool.exe'))).toBe(true);
   });
 
   it('catalog toggles are applied and saved', async () => {

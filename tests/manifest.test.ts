@@ -15,8 +15,8 @@ describe('PackageManifest validation', () => {
     expect(validateManifest({ ...base, type: 'local-app', source: { url: 'http://127.0.0.1:3000' } }).ok).toBe(true);
   });
 
-  it('exposes the six LiberKey-style categories', () => {
-    expect(CATEGORIES).toEqual(['AI & Dev', 'Audio & Media', 'Maps & 3D', 'Productivity', 'System & Files', 'Creative & Retro']);
+  it('exposes the LiberKey-style categories', () => {
+    expect(CATEGORIES).toEqual(['AI & Dev', 'Audio & Media', 'Maps & 3D', 'Productivity', 'System & Files', 'Creative & Retro', 'Network', 'Radio & Hardware']);
   });
 
   it.each([
@@ -90,11 +90,11 @@ describe('PackageManifest validation', () => {
 describe('shipped catalogs', () => {
   const load = (name: string) => JSON.parse(fs.readFileSync(path.join(programDir(), 'Catalog', name), 'utf8')) as { entries: unknown[] };
 
-  it('starter catalog: 12 valid, unique, GitHub-backed entries across all six categories', () => {
+  it('starter catalog: 23 valid, unique, GitHub-backed entries across every category', () => {
     const { entries } = load('starter.json');
-    expect(entries).toHaveLength(12);
+    expect(entries).toHaveLength(23);
     const parsed = entries.map(assertManifest);
-    expect(new Set(parsed.map((m) => m.id)).size).toBe(12);
+    expect(new Set(parsed.map((m) => m.id)).size).toBe(23);
     expect(new Set(parsed.map((m) => m.category))).toEqual(new Set(CATEGORIES));
     for (const m of parsed) {
       expect(m.type === 'github-release' || m.type === 'github-repo').toBe(true);

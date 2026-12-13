@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadCatalog, saveUserManifest, type CatalogSource } from './catalog.js';
 import { loadConfig, saveConfig, type VibeKeyConfig } from './config.js';
-import { ArchiveError, extractZip, looksLikeZip } from './extract.js';
+import { ArchiveError, extractDmg, extractTar, extractZip, gunzipFiles, looksLikeZip, type ExtractOptions } from './extract.js';
 import { globToRegExp, hasGlob, matchAsset } from './glob.js';
 import { GithubClient, type GhRelease } from './github.js';
 import { guardedMove, setupFingerprints } from './gitguard.js';
@@ -45,6 +45,9 @@ export interface EngineOptions {
   gitBase?: string;
   /** Pause between rename retries (ms); tests lower it. */
   renameRetryMs?: number;
+  /** OS and CPU to install for; defaults to this machine. Overridden in tests. */
+  platform?: NodeJS.Platform;
+  arch?: string;
   /** Touch nothing on construction (no folder skeleton, catalog seeding or staging cleanup). For inspection only. */
   readOnly?: boolean;
 }
@@ -96,7 +99,6 @@ interface Resolved {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const rand = () => randomBytes(4).toString('hex');
-const UPDATES_FILE = 'updates.json';
 
 export class Engine {
   readonly paths: RootPaths;
@@ -108,10 +110,17 @@ export class Engine {
   private readonly gitBase: string;
   private readonly env: NodeJS.ProcessEnv;
   private readonly renameRetryMs: number;
+  readonly platform: NodeJS.Platform;
+  readonly arch: string;
+  private readonly updatesFile: string;
 
   constructor(opts: EngineOptions) {
     this.env = opts.env ?? process.env;
-    this.paths = opts.readOnly ? rootPaths(opts.root) : ensureRoot(opts.root);
+    this.platform = opts.platform ?? process.platform;
+    this.arch = opts.arch ?? process.arch;
+    this.paths = opts.readOnly ? rootPaths(opts.root, this.platform, this.arch) : ensureRoot(opts.root, this.platform, this.arch);
+    // Installed versions differ per OS on a shared drive, so the update cache does too.
+    this.updatesFile = path.join(this.paths.state, `updates${path.basename(this.paths.apps).slice('Apps'.length)}.json`);
     this.config = loadConfig(this.paths);
     this.github =
       opts.github ??
@@ -122,17 +131,21 @@ export class Engine {
       });
     this.gitBase = opts.gitBase ?? this.env.VIBEKEY_GIT_BASE ?? 'https://github.com/';
     this.renameRetryMs = opts.renameRetryMs ?? 250;
-    this.catalogCache = loadCatalog(this.paths, this.config);
-    this.updates = loadUpdateCache(path.join(this.paths.state, UPDATES_FILE));
+    this.catalogCache = this.readCatalog();
+    this.updates = loadUpdateCache(this.updatesFile);
     if (!opts.readOnly) this.cleanStaging();
   }
 
   // ───────────────────────── catalog & state ─────────────────────────
 
+  private readCatalog(): ReturnType<typeof loadCatalog> {
+    return loadCatalog(this.paths, this.config, this.platform, this.arch);
+  }
+
   reload(): void {
     this.config = loadConfig(this.paths);
-    this.catalogCache = loadCatalog(this.paths, this.config);
-    this.updates = loadUpdateCache(path.join(this.paths.state, UPDATES_FILE));
+    this.catalogCache = this.readCatalog();
+    this.updates = loadUpdateCache(this.updatesFile);
   }
 
   get catalogSources(): CatalogSource[] {
@@ -170,6 +183,7 @@ export class Engine {
 
   requireManifest(id: string): PackageManifest {
     const m = this.findManifest(id);
+    if (!m && this.catalogCache.unsupported.has(id)) throw new Error(`"${id}" has no build for ${this.platform === 'darwin' ? `macOS (${this.arch})` : 'this operating system'}.`);
     if (!m) throw new Error(`Unknown package "${id}". Run \`vibekey list\` to see available packages.`);
     return m;
   }
@@ -222,14 +236,14 @@ export class Engine {
     if (!this.catalogCache.sources.some((s) => s.name === name && !s.user)) throw new Error(`Unknown catalog "${name}"`);
     this.config = { ...this.config, catalogs: { ...this.config.catalogs, [name]: enabled } };
     saveConfig(this.paths, this.config);
-    this.catalogCache = loadCatalog(this.paths, this.config);
+    this.catalogCache = this.readCatalog();
   }
 
   /** Save a (validated) manifest into Catalog/user so it shows up in the catalog. */
   addManifest(input: unknown): PackageManifest {
     const m = assertManifest(input);
     saveUserManifest(this.paths, m);
-    this.catalogCache = loadCatalog(this.paths, this.config);
+    this.catalogCache = this.readCatalog();
     return m;
   }
 
@@ -404,14 +418,14 @@ export class Engine {
     await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker));
     for (const r of results) this.updates.results[r.id] = r;
     this.updates.checkedAt = new Date().toISOString();
-    saveUpdateCache(path.join(this.paths.state, UPDATES_FILE), this.updates);
+    saveUpdateCache(this.updatesFile, this.updates);
     return results;
   }
 
   private clearUpdateResult(id: string): void {
     if (this.updates.results[id]) {
       delete this.updates.results[id];
-      saveUpdateCache(path.join(this.paths.state, UPDATES_FILE), this.updates);
+      saveUpdateCache(this.updatesFile, this.updates);
     }
   }
 
@@ -532,20 +546,7 @@ export class Engine {
       if (expected.toLowerCase() !== got.sha256) throw new Error(`SHA-256 mismatch for ${r.assetName}: expected ${expected}, got ${got.sha256}`);
     } else warnings.push('No SHA-256 published for this asset; only size was verified.');
     progress({ phase: 'extract' });
-    if (/\.zip$/i.test(r.assetName!) || looksLikeZip(dl)) {
-      try {
-        await extractZip(dl, stage, { stripTopLevel: m.stripTopLevel !== false });
-      } catch (e) {
-        if (e instanceof ArchiveError) throw new Error(`Refusing to install ${r.assetName}: ${e.message}`);
-        throw e;
-      }
-    } else if (/\.(7z|rar|tar|tgz|gz|msi|msix|appx)$/i.test(r.assetName!)) {
-      throw new Error(`Unsupported asset type "${r.assetName}" — VibeKey installs .zip archives and single .exe files.`);
-    } else {
-      const target = resolveInside(stage, m.asset.saveAs ?? r.assetName!, 'asset.saveAs');
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.copyFileSync(dl, target);
-    }
+    await this.unpack(m, r.assetName!, dl, stage);
     return {
       id: m.id,
       type: m.type,
@@ -555,6 +556,45 @@ export class Engine {
       manifest: m,
       source: { repo: m.repo, ...(r.tag ? { tag: r.tag } : {}), ...(r.assetName ? { assetName: r.assetName } : {}), sha256: got.sha256, size: got.size },
     };
+  }
+
+  /** Turn one downloaded release asset into the contents of `stage`. */
+  private async unpack(m: GithubReleaseManifest, assetName: string, dl: string, stage: string): Promise<void> {
+    const mac = this.platform === 'darwin';
+    const opts: ExtractOptions = { stripTopLevel: m.stripTopLevel !== false, allowSymlinks: mac };
+    try {
+      if (/\.dmg$/i.test(assetName)) {
+        if (!mac) throw new Error(`"${assetName}" is a macOS disk image and can only be installed on a Mac.`);
+        await extractDmg(dl, stage);
+      } else if (/\.(tar|tar\.gz|tgz)$/i.test(assetName)) {
+        await extractTar(dl, stage, opts);
+      } else if (/\.zip$/i.test(assetName) || looksLikeZip(dl)) {
+        await extractZip(dl, stage, opts);
+      } else if (/\.(7z|rar|gz|xz|bz2|msi|msix|appx|pkg)$/i.test(assetName)) {
+        throw new Error(`Unsupported asset type "${assetName}" — VibeKey installs .zip, .tar.gz and .dmg archives and single executables.`);
+      } else {
+        const target = resolveInside(stage, m.asset.saveAs ?? assetName, 'asset.saveAs');
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(dl, target);
+        if (mac) fs.chmodSync(target, 0o755);
+        return;
+      }
+      // Some releases wrap a tarball inside a zip (mpv's macOS build).
+      const [only, ...others] = fs.readdirSync(stage);
+      if (only && !others.length && /\.(tar\.gz|tgz)$/i.test(only)) {
+        const inner = `${dl}.inner`;
+        fs.renameSync(path.join(stage, only), inner);
+        try {
+          await extractTar(inner, stage, opts);
+        } finally {
+          this.rmrf(inner);
+        }
+      }
+      if (m.gunzip) await gunzipFiles(stage);
+    } catch (e) {
+      if (e instanceof ArchiveError) throw new Error(`Refusing to install ${assetName}: ${e.message}`);
+      throw e;
+    }
   }
 
   private async buildRepo(m: GithubRepoManifest, stage: string, dl: string, progress: ProgressFn, warnings: string[]): Promise<InstalledInfo> {
@@ -771,7 +811,7 @@ export class Engine {
         const { info } = state;
         const m = info.manifest;
         name = m.name;
-        const fold = (v: string) => (process.platform === 'win32' ? v.toLowerCase() : v);
+        const fold = (v: string) => (this.platform === 'win32' || this.platform === 'darwin' ? v.toLowerCase() : v);
         if (fold(m.id) !== fold(id)) problems.push({ kind: 'state', message: `${STATE_FILE} belongs to package "${m.id}", not to this folder` });
         // Judge the folder being listed, not wherever the recorded id points.
         let appRoot: string | null = info.method === 'reference' ? this.resolveAppRoot(info) : this.appDir(id);
@@ -788,7 +828,7 @@ export class Engine {
           const l = m.launch;
           if (l && (l.kind === 'exe' || l.kind === 'static')) {
             const hit = findByGlob(appRoot, l.path);
-            if (!hit || !isFile(hit)) problems.push({ kind: 'launch-target', message: `launch target "${l.path}" is missing` });
+            if (!hit || !(isFile(hit) || (isAppBundle(l.path) && isDirectory(hit)))) problems.push({ kind: 'launch-target', message: `launch target "${l.path}" is missing` });
           }
           problems.push(...persistProblems(appRoot, m.persist));
         }
@@ -814,7 +854,7 @@ export class Engine {
         id: 'inside',
         ok: escaping.length === 0,
         label: 'Every install lives inside the root',
-        detail: escaping.length ? `Outside: ${escaping.join(', ')}` : `${installedViews.length} installed app(s), all under Apps/`,
+        detail: escaping.length ? `Outside: ${escaping.join(', ')}` : `${installedViews.length} installed app(s), all under ${path.basename(this.paths.apps)}/`,
       },
       {
         id: 'external',
@@ -822,7 +862,7 @@ export class Engine {
         label: 'No external folder references',
         detail: external.length ? `References outside the root won't travel with it: ${external.join(', ')}` : 'Nothing points outside the root',
       },
-      { id: 'registry', ok: true, label: 'No registry or system-folder writes by VibeKey', detail: 'State lives in config.json, Apps/, Data/ and Catalog/ only' },
+      { id: 'registry', ok: true, label: 'No registry or system-folder writes by VibeKey', detail: `State lives in config.json, ${path.basename(this.paths.apps)}/, Data/ and Catalog/ only` },
       {
         id: 'token',
         ok: true,
@@ -832,7 +872,8 @@ export class Engine {
     ];
     return {
       root: this.paths.root,
-      platform: process.platform,
+      appsDir: path.basename(this.paths.apps),
+      platform: this.platform,
       node: process.version,
       installedCount: installedViews.length,
       healthy: appResults.every((a) => a.ok),
@@ -886,7 +927,7 @@ export class Engine {
       catalogs: { ...this.config.catalogs, ...(p.config?.catalogs ?? {}) },
     };
     saveConfig(this.paths, this.config);
-    this.catalogCache = loadCatalog(this.paths, this.config);
+    this.catalogCache = this.readCatalog();
     const missing = (p.installed ?? []).map((i) => i.id).filter((id) => !this.getInstalled(id) && this.findManifest(id));
     const installedNow: string[] = [];
     if (opts.install) {
@@ -906,6 +947,7 @@ export function findByGlob(dir: string, pattern: string): string | null {
     return fs.existsSync(p) ? p : null;
   }
   const re = globToRegExp(pattern);
+  const bundle = isAppBundle(pattern);
   const walk = (d: string, rel: string): string | null => {
     let entries: fs.Dirent[];
     try {
@@ -915,16 +957,21 @@ export function findByGlob(dir: string, pattern: string): string | null {
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const e of entries) {
-      if (e.isFile() && re.test(rel ? `${rel}/${e.name}` : e.name)) return path.join(d, e.name);
+      if ((bundle ? e.isDirectory() : e.isFile()) && re.test(rel ? `${rel}/${e.name}` : e.name)) return path.join(d, e.name);
     }
     for (const e of entries) {
-      if (!e.isDirectory() || e.name === '.git' || e.name === 'node_modules') continue;
+      if (!e.isDirectory() || e.name === '.git' || e.name === 'node_modules' || (bundle && isAppBundle(e.name))) continue;
       const hit = walk(path.join(d, e.name), rel ? `${rel}/${e.name}` : e.name);
       if (hit) return hit;
     }
     return null;
   };
   return walk(dir, '');
+}
+
+/** A macOS application is a folder whose name ends in `.app`. */
+export function isAppBundle(p: string): boolean {
+  return /\.app$/i.test(p);
 }
 
 function isFile(p: string): boolean {
