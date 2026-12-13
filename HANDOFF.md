@@ -146,12 +146,12 @@ Roughly in order of how much they would hurt.
 
 ## Working on it
 
-- Branch, open a pull request that says `Closes #<issue>`, and let CI finish. Pull requests also run real installs.
+- Branch, run `npm run check`, and open a pull request that says `Closes #<issue>`. CI does not start by itself: see the next point.
+- **CI has to stay free.** In December 2026 about 130 jobs on pull requests used up the month's allowance (roughly 2,000 minutes, with Windows counted twice and Mac ten times), and GitHub then refused every job. One release run costs about 50 of those minutes; a full set of installs on three systems about 85. Start one by hand only for what needs a Mac, for example `gh workflow run ci.yml --ref <branch> -f what=installs -f os=macos-latest -f apps=picture-id`.
 - The default tests never touch the network. Keep it that way.
 - Test real installs in a throwaway root (`--root` or `new Engine({ root })`), not in your working copy.
 - After launching things in a test, close the terminal windows too, or the folder cannot be deleted.
 - TestDisk and PhotoRec raise an administrator prompt. `__COMPAT_LAYER=RunAsInvoker` suppresses it for a version check.
 - Some tests are skipped on Windows (symlinks, disk images), so a mistake there appears only in CI.
 - llama.cpp and calibre release often, so `test:live` can start failing because a file was renamed upstream. Update the pattern and the snapshot in `tests/assets.test.ts`.
-- CI for one pull request uses a lot of paid minutes, as the repository is private and GitHub counts Mac minutes several times over. Push finished work rather than every step.
-- `install-smoke` downloads every public tool, so a slow or unavailable upstream can fail a pull request that did not cause it.
+- `install-smoke` downloads every public tool, so a slow or unavailable upstream can fail a run that did not cause it.

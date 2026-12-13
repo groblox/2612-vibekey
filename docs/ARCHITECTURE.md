@@ -207,8 +207,8 @@ The open list, category or app is in the address (`#/installed`, `#/discover/Net
 | `tests/e2e/` | Playwright drives the real UI with the shipped catalogs |
 | `tests/live/` | Read-only checks against the real sources; `npm run test:live` only |
 | `tests/assets.test.ts` | Asset patterns against a saved snapshot of real release file names |
-| `scripts/smoke-install.mjs` | Real installs; run by CI on pull requests |
+| `scripts/smoke-install.mjs` | Real installs; CI runs them on request |
 | `scripts/smoke-convert.mjs` | Real conversions with those installs, every format offered |
 | `scripts/smoke-package.mjs` | The finished download, used in an empty folder: start, install, start again, quit |
 
-CI (`.github/workflows/ci.yml`): `check` on Windows, Ubuntu and macOS for pushes to `main` and pull requests; `install-smoke` on Apple Silicon, Intel Mac and Windows for pull requests only; `package` builds and tries both downloads and keeps them as artifacts; a `v*` tag puts them in a GitHub release.
+CI (`.github/workflows/ci.yml`): nothing runs on a push or a pull request, because the private repository has a small monthly allowance of minutes. By hand (`gh workflow run ci.yml -f what=… -f os=… -f apps=…`) it runs `tests` or `installs` on one system, or builds and tries both `downloads`. A `v*` tag tests on Windows and macOS, builds and tries both programs and puts them in a GitHub release.
