@@ -5,6 +5,7 @@ import { convertPage } from './convert.js';
 import { $, api, count, el, fmtBytes } from './dom.js';
 import { appEmoji, appIcon, categoryEmoji, icon } from './glyphs.js';
 import { halftone } from './halftone.js';
+import { mapsPage } from './maps.js';
 import { picturePage } from './picture.js';
 import { clock, paragraphs, record, subtitles, toWav } from './voice.js';
 
@@ -13,7 +14,7 @@ const state = {
   view: 'discover',
   category: 'all',
   app: null, // id of the app whose page is open
-  page: null, // 'convert', 'picture' or 'voice' while that page is open
+  page: null, // 'convert', 'maps', 'picture' or 'voice' while that page is open
   query: '',
   jobs: new Map(), // appId -> { jobId, progress, done }
   failures: new Map(), // appId -> message of the last failed install or update
@@ -41,7 +42,7 @@ const VIEWS = [
   ['kit', 'Power Kit'],
   ['updates', 'Updates'],
 ];
-/** Pages that work on a person's own files. Filled in below, where what they need exists. */
+/** Pages that do something themselves, beside the apps. Filled in below, where what they need exists. */
 const PAGES = {};
 const viewName = () => VIEWS.find(([k]) => k === state.view)[1];
 
@@ -568,10 +569,12 @@ const context = (page) => ({
   install: (a) => startJob(a, 'install'),
   jobBlock: (a) => jobBlock(a),
   redraw: () => state.page === page && render(),
+  refresh,
   note,
   toast,
 });
 PAGES.convert = convertPage(context('convert'));
+PAGES.maps = mapsPage(context('maps'));
 PAGES.picture = picturePage(context('picture'));
 PAGES.voice = {
   title: () => voiceApp().manifest.name,
@@ -827,7 +830,7 @@ async function inspect() {
     $('#add-manifest').value = JSON.stringify(r.manifest, null, 2);
     $('#add-preview').hidden = false;
     $('#add-save').disabled = false;
-    $('#add-install').disabled = false;
+    $('#add-install').disabled = r.detection.kind === 'phone-app';
   } catch (e) {
     err.textContent = e.message;
     err.hidden = false;

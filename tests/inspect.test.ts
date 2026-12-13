@@ -55,6 +55,13 @@ describe('add-github auto-detection', () => {
     expect(r.warnings.join(' ')).toMatch(/Install runs: npm install/);
   });
 
+  it('says that a phone app is nothing for a computer', async () => {
+    add({ files: { 'README.md': '# Widget', 'android/': '', 'iphone/': '' }, releases: [{ tag: 'v1', assets: [{ name: 'widget.apk', data: buf() }] }] });
+    const r = await inspectGithub(gh(), 'acme/widget');
+    expect(r.detection).toMatchObject({ kind: 'phone-app', reason: 'the source code of a phone app' });
+    expect(r.manifest).toMatchObject({ launch: { kind: 'url', url: 'https://github.com/acme/widget' } });
+  });
+
   it('prefers `npm start` when present', async () => {
     add({ files: { 'package.json': JSON.stringify({ scripts: { start: 'node server.js' } }) } });
     const r = await inspectGithub(gh(), 'acme/widget');

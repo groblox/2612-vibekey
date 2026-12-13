@@ -53,7 +53,8 @@ Do this **while you still have power and internet**, on **each operating system*
 1. Start VibeKey and open **Power Kit** in the sidebar.
 2. Press **Install all**, or install the tools you want one by one. Each card shows what it still needs.
 3. Download the content that is not part of any program:
-   - **Maps and references** (`.zim` files) into `Data/kiwix/`. See [Offline maps](#offline-maps-and-reference-kiwix).
+   - **Maps** on the [Maps](#maps) page.
+   - **Wikipedia and other references** (`.zim` files) into `Data/kiwix/`. See [Offline reference](#offline-reference-kiwix).
    - **AI models** (`.gguf` files) into `Data/llama-cpp/`. See [Local AI](#local-ai-llamacpp).
    - **Books and manuals** into calibre.
    - **Firmware** for any radio or board you might need to flash.
@@ -64,7 +65,7 @@ Also keep in mind that a laptop and a small battery or power station go much fur
 
 ## Using the launcher
 
-**Left:** the find box (press `/`), five lists and the categories. *Favorites* are the apps you starred, *Installed* is what is in the folder, *Discover* is everything available on this system, then *Power Kit* and *Updates*. Below them are three tools of VibeKey's own: [Convert files](#convert-files), [Picture ID](#picture-id) and [Voice to text](#voice-to-text). Opening a category shows its apps; a filled dot means installed. The button at the top switches between light and dark; until you press it, VibeKey follows the system.
+**Left:** the find box (press `/`), five lists and the categories. *Favorites* are the apps you starred, *Installed* is what is in the folder, *Discover* is everything available on this system, then *Power Kit* and *Updates*. Below them are four tools of VibeKey's own: [Convert files](#convert-files), [Maps](#maps), [Picture ID](#picture-id) and [Voice to text](#voice-to-text). Opening a category shows its apps; a filled dot means installed. The button at the top switches between light and dark; until you press it, VibeKey follows the system.
 
 **Middle:** the list, with **Install**, **Launch** or **Update** on each card and a star for Favorites. Click a card to open the app's own page:
 
@@ -138,15 +139,25 @@ A second catalog, `examples-ben-vibe`, holds templates for running local project
 
 ## Tool guides
 
-### Offline maps and reference (Kiwix)
+### Maps
 
-Save `.zim` files into `Data/kiwix/`, then press **Launch**. Kiwix serves every file in that folder at `http://127.0.0.1:8791`.
+Open **Maps** on the left, find a country and press **Download**. When it is done, press **Open**: the map appears in your browser and needs no internet. The first download also installs Kiwix, which shows the maps.
 
-- **Maps:** the `maps_en_*` files at [download.kiwix.org/zim/maps](https://download.kiwix.org/zim/maps/), one per country. Small countries are around 100 MB; large ones are many times that.
+- The maps are [Kiwix's](https://download.kiwix.org/zim/maps/), made from OpenStreetMap, with streets and buildings. There is one file per country, and some for larger areas. Andorra is 125 MB, the United Kingdom 1.8 GB, the United States 15 GB. There are none for single US states.
+- **A download can be stopped and continued**, also another day. It goes on by itself after a short break in the connection, and the finished file is checked.
+- To find a town in an open map, type its name at the top and **pick it from the list** that appears; pressing Enter alone finds nothing. Then zoom in. Street addresses cannot be searched.
+- They are for looking things up. They do not give directions and do not know where you are.
+- USB sticks formatted as FAT32 cannot hold files above 4 GB. VibeKey says so before it starts.
+- The files are in `Data/kiwix/`. On the command line: `vibekey maps`, `vibekey maps andorra`, `vibekey maps open andorra`.
+
+### Offline reference (Kiwix)
+
+Save `.zim` files into `Data/kiwix/`, then press **Launch** on Kiwix. It serves every file in that folder, maps included, at `http://127.0.0.1:8791`.
+
 - **Wikipedia, medical and repair references:** [library.kiwix.org](https://library.kiwix.org/).
 - After adding files, close the server window and launch again.
 
-VibeKey uses Kiwix's server, not its desktop reader, because the reader cannot display the current map files. These maps are for looking things up; they do not give turn-by-turn directions.
+VibeKey uses Kiwix's server, not its desktop reader, because the reader cannot display the current map files.
 
 ### Local AI (llama.cpp)
 
@@ -300,6 +311,7 @@ rollback <id>       remove <id> [--purge]     --purge also deletes Data/<id>/
 launch <id>         open <id>                 open = show the app's folder
 transcribe <file> [--json]                    recording to text
 identify <picture> [--ask <question> | --find <thing>] [--json]
+maps [<place>] [--json]   maps open <place>    list, download or show offline maps
 convert <file…> --to <format> [--out <dir>]   without --to, lists the formats
 add-github <owner/repo|url> [--save] [--install] [--json]
 pin <id> | unpin <id>
@@ -322,7 +334,7 @@ health [--json]                               read-only report; exit 1 on proble
 | Thermal Printer fails with 404 | The repository is private: `gh auth login` |
 | "… is still in use" or "is the app still running?" | Close the app **and its terminal window**, then retry. Nothing was changed |
 | "The download stopped: nothing arrived for 60 seconds" | The connection dropped. Try again; slow but steady downloads are not cut off |
-| Kiwix says "Nothing to open yet" | Put `.zim` files in `Data/kiwix/` |
+| Kiwix says "Nothing to open yet" | Get a map on the Maps page, or put `.zim` files in `Data/kiwix/` |
 | llama.cpp says "No models yet" | Put `.gguf` files in `Data/llama-cpp/` and relaunch |
 | A card shows "Latest version unknown" | Its source could not be reached or its download name changed. Run `check-updates <id>` for the reason |
 

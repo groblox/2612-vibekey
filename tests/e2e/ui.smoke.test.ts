@@ -78,7 +78,7 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
 
     // ── sidebar: views + all categories, each populated by the starter catalog
     const views = await page.locator('#nav-views button').allInnerTexts();
-    expect(views.map((v) => v.replace(/\s+\d+$/, ''))).toEqual(['Favorites', 'Installed', 'Discover', 'Power Kit', 'Updates', 'Convert files', 'Picture ID', 'Voice to text']);
+    expect(views.map((v) => v.replace(/\s+\d+$/, ''))).toEqual(['Favorites', 'Installed', 'Discover', 'Power Kit', 'Updates', 'Convert files', 'Maps', 'Picture ID', 'Voice to text']);
     const catButtons = await page.locator('#nav-cats .twig').allInnerTexts();
     expect(catButtons.map((c) => c.replace(/\s+\d+$/, ''))).toEqual([...CATEGORIES]);
     for (const cat of CATEGORIES) {

@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { Converter, extensionOf } from './convert.js';
 import type { Engine } from './engine.js';
 import { discard } from './paths.js';
+import { ended, freePort } from './proc.js';
 import { readyApp, scratchFile } from './viewapp.js';
 
 // Says what is in a picture, entirely on this computer: drives llama.cpp's server with the model its package keeps
@@ -85,17 +85,6 @@ export function jpegOrientation(b: Buffer): number {
 const JPEG = Buffer.from([0xff, 0xd8, 0xff]);
 const PNG = Buffer.from('\x89PNG', 'latin1');
 const kindOf = (b: Buffer): string | null => (b.subarray(0, 3).equals(JPEG) ? 'image/jpeg' : b.subarray(0, 4).equals(PNG) ? 'image/png' : null);
-
-const freePort = (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const s = net.createServer().once('error', reject);
-    s.listen(0, '127.0.0.1', () => {
-      const { port } = s.address() as net.AddressInfo;
-      s.close(() => resolve(port));
-    });
-  });
-
-const ended = (c: ChildProcess): boolean => c.exitCode !== null || c.signalCode !== null || c.pid === undefined;
 
 interface Request {
   signal?: AbortSignal | undefined;

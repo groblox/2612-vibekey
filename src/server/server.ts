@@ -8,8 +8,9 @@ import path from 'node:path';
 import type { Engine, OperationResult, Progress } from '../core/engine.js';
 import { Converter, extensionOf, type RunTool } from '../core/convert.js';
 import { inspectGithub } from '../core/inspect.js';
-import { folderCommand, launchApp, openFolder, type LaunchContext } from '../core/launch.js';
+import { folderCommand, launchApp, openExternal, openFolder, type LaunchContext } from '../core/launch.js';
 import { CATEGORIES } from '../core/manifest.js';
+import { KIWIX, Maps, readName, type MapsOptions } from '../core/maps.js';
 import { discard, programDir } from '../core/paths.js';
 import { Pictures, type Answer, type PicturesOptions, type Question } from '../core/picture.js';
 import { defaultSpawner } from '../core/proc.js';
@@ -17,8 +18,8 @@ import { tempRecording, transcribe, voiceStatus, type Segment, type TranscribeOp
 import { setupStatus, viewApp } from '../core/viewapp.js';
 import { HttpError, serveIsolated, serveStatic, type IsolatedApp } from '../core/staticserve.js';
 
-/** Jobs about a person's own file. */
-const WORK = ['transcribe', 'convert', 'picture'] as const;
+/** Jobs that belong to a page and not to an app. */
+const WORK = ['transcribe', 'convert', 'picture', 'map'] as const;
 type Work = (typeof WORK)[number];
 
 export interface Job {
@@ -34,6 +35,8 @@ export interface Job {
   made?: { name: string; size?: number; files?: number };
   /** What is in a picture, as far as the model has got. */
   answer?: Answer;
+  /** The place a map is fetched for. */
+  place?: string;
   error?: string;
   startedAt: string;
 }
@@ -50,6 +53,8 @@ export interface ServerOptions {
   convertRun?: RunTool;
   /** How the program that looks at pictures is started; replaced in tests. */
   pictureSpawn?: PicturesOptions['spawnImpl'];
+  /** Where maps come from and how their server is started; replaced in tests. */
+  maps?: MapsOptions;
   /** Called once no window shows the launcher and nothing is being done, or when asked to quit. Absent: run until stopped. */
   onIdle?: () => void;
   idleMs?: number;
@@ -118,7 +123,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const working = new Map<Work, { job: Job; stop: AbortController }>();
   /** Open launcher windows, each holding one connection. */
   const windows = new Set<http.ServerResponse>();
-  /** A web app served from here may still be open in a browser tab, which nothing tells us about. */
+  /** A web app or a map served from here may still be open in a browser tab, which nothing tells us about. */
   let servingApps = false;
   let boundPort = 0;
   const isolated = new Map<string, Promise<IsolatedApp>>();
@@ -276,9 +281,22 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
   };
 
+  const maps = new Maps(engine, opts.maps);
+  const startMap = (place: string): Promise<Job> =>
+    startWork(
+      'map',
+      'Another map is being downloaded. Wait for it to finish, or stop it.',
+      async () => ({ file: '', clean: () => undefined }),
+      async (_file, signal, onProgress, job) => {
+        job.place = place;
+        await maps.get(place, { signal, onProgress });
+      },
+    );
+
   /** Windows cannot replace or delete a program while it runs. */
   const release = async (id: string): Promise<void> => {
     if (id === '*' || id === viewApp(engine, 'picture')?.id) await pictures.close();
+    if (id === '*' || id === KIWIX) await maps.close();
   };
 
   const state = () => {
@@ -347,6 +365,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const { found: _found, ...status } = await setupStatus(engine, 'picture');
           return send(res, 200, status);
         }
+        case 'maps': {
+          const job = working.get('map')?.job;
+          return send(res, 200, { ...(await maps.status(url.searchParams.has('fresh'))), job: job ? { id: job.id, place: job.place } : null });
+        }
         case 'convert':
           return send(res, 200, converter.table());
         case 'converted': {
@@ -390,6 +412,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         await release(needId());
         return send(res, 200, await engine.rollback(needId()));
       case 'remove':
+        if (needId() === KIWIX && working.has('map')) throw new HttpError(409, 'A map is being downloaded. Stop it first.');
         await release(needId());
         return send(res, 200, await engine.remove(needId(), { purgeData: body.purgeData === true }));
       case 'check-updates': {
@@ -405,6 +428,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
       case 'stop': {
         for (const w of working.values()) if (w.job.id === needId()) w.stop.abort();
+        return send(res, 200, { ok: true });
+      }
+      case 'map-get':
+        return send(res, 202, await startMap(needId()));
+      case 'map-open': {
+        const address = await maps.open(needId());
+        openExternal(address, opts.launchCtx?.spawner);
+        servingApps = true;
+        return send(res, 200, { ok: true, url: address });
+      }
+      case 'map-delete': {
+        const job = working.get('map')?.job;
+        if (job && readName(needId().replace(/\.part$/, ''))?.id === job.place) throw new HttpError(409, 'This map is being downloaded. Stop it first.');
+        await maps.delete(needId());
         return send(res, 200, { ok: true });
       }
       case 'open-converted': {
@@ -505,7 +542,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     close: async () => {
       clearInterval(watch);
       for (const w of working.values()) w.stop.abort();
-      await pictures.close();
+      await Promise.all([pictures.close(), maps.close()]);
       for (const app of isolated.values()) await app.then((a) => a.close()).catch(() => undefined);
       await new Promise<void>((resolve) => {
         server.closeAllConnections?.();
