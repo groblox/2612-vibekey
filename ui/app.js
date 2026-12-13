@@ -1,6 +1,9 @@
 // VibeKey launcher UI — dependency-free ES module. All text is set via textContent (no innerHTML),
 // so manifest data from GitHub can never inject markup.
 
+import { appEmoji, appIcon, categoryEmoji, icon } from './glyphs.js';
+import { halftone } from './halftone.js';
+
 const $ = (sel, root = document) => root.querySelector(sel);
 
 function el(tag, attrs = {}, ...kids) {
@@ -12,7 +15,7 @@ function el(tag, attrs = {}, ...kids) {
     else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
     else node.setAttribute(k, v === true ? '' : String(v));
   }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   return node;
 }
 
@@ -44,32 +47,30 @@ const fmtBytes = (n) => {
   return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`;
 };
 
-const hue = (s) => {
-  let h = 0;
-  for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return h;
-};
+const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 const state = {
   data: null,
   view: 'discover',
   category: 'all',
+  app: null, // id of the app whose page is open
   query: '',
-  jobs: new Map(), // appId -> { jobId, progress, error }
-  rowStatus: new Map(), // appId -> { text, err }
+  jobs: new Map(), // appId -> { jobId, progress, done }
+  failures: new Map(), // appId -> message of the last failed install or update
+  log: [], // newest first: { at, name, text, err }
   checking: false,
-  kitRunning: false,
-  openMenu: null,
+  batch: null, // 'install' | 'update' while a list of apps is worked through
   inspected: null,
 };
 
 const VIEWS = [
   ['favorites', 'Favorites'],
   ['installed', 'Installed'],
-  ['discover', 'Discover Catalog'],
+  ['discover', 'Discover'],
   ['kit', 'Power Kit'],
   ['updates', 'Updates'],
 ];
+const viewName = () => VIEWS.find(([k]) => k === state.view)[1];
 
 function toast(message, err = false) {
   const t = el('div', { class: `toast${err ? ' err' : ''}`, text: message });
@@ -77,228 +78,413 @@ function toast(message, err = false) {
   setTimeout(() => t.remove(), err ? 9000 : 5000);
 }
 
+function note(name, text, err = false) {
+  state.log.unshift({ at: new Date(), name, text, err });
+  state.log.length = Math.min(state.log.length, 30);
+  renderLog();
+}
+
 // ───────────── data ─────────────
 
 async function refresh() {
   state.data = await api('state');
+  for (const job of state.data.jobs ?? []) {
+    const a = byId(job.target);
+    if (a) void trackJob(a.id, job.id, a.manifest.name);
+  }
   render();
   void loadHealthBadge();
 }
 
 const apps = () => state.data?.apps ?? [];
+const byId = (id) => apps().find((a) => a.id === id);
 const hasUpdate = (a) => !!a.installed && a.update?.available === true;
 const inKit = (a) => (a.manifest.tags ?? []).includes('power-kit');
+const IN_VIEW = { favorites: (a) => a.pinned, installed: (a) => !!a.installed, discover: (a) => a.inCatalog, kit: inKit, updates: hasUpdate };
+const inView = () => apps().filter(IN_VIEW[state.view]);
 
 function visibleApps() {
-  const q = state.query.trim().toLowerCase();
-  return apps().filter((a) => {
-    if (state.view === 'favorites' && !a.pinned) return false;
-    if (state.view === 'installed' && !a.installed) return false;
-    if (state.view === 'updates' && !hasUpdate(a)) return false;
-    if (state.view === 'discover' && !a.inCatalog) return false;
-    if (state.view === 'kit' && !inKit(a)) return false;
-    if (state.category !== 'all' && a.manifest.category !== state.category) return false;
-    if (!q) return true;
-    const hay = [a.manifest.name, a.manifest.id, a.manifest.description, a.manifest.category, ...(a.manifest.tags ?? [])].join(' ').toLowerCase();
-    return q.split(/\s+/).every((w) => hay.includes(w));
+  const words = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return inView().filter((a) => {
+    const m = a.manifest;
+    if (state.category !== 'all' && m.category !== state.category) return false;
+    const hay = [m.name, m.id, m.description, m.category, ...(m.tags ?? [])].join(' ').toLowerCase();
+    return words.every((w) => hay.includes(w));
   });
 }
 
-// ───────────── rendering ─────────────
+// ───────────── where we are: kept in the address, so Back and reload work ─────────────
 
-function renderNav() {
-  const list = apps();
-  const counts = {
-    favorites: list.filter((a) => a.pinned).length,
-    installed: list.filter((a) => a.installed).length,
-    discover: list.filter((a) => a.inCatalog).length,
-    updates: list.filter(hasUpdate).length,
-    kit: list.filter(inKit).length,
-  };
-  const views = $('#nav-views');
-  views.replaceChildren(
-    ...VIEWS.map(([key, label]) =>
-      el(
-        'li',
-        {},
-        el(
-          'button',
-          { 'data-view': key, 'aria-current': String(state.view === key), onclick: () => setView(key) },
-          label === 'Updates' ? `Updates (${counts.updates})` : label,
-          label === 'Updates' ? null : el('span', { class: 'count', text: counts[key] }),
-        ),
-      ),
-    ),
-  );
-  const cats = $('#nav-cats');
-  const all = [['all', 'All apps', list.length], ...(state.data?.categories ?? []).map((c) => [c, c, list.filter((a) => a.manifest.category === c).length])];
-  cats.replaceChildren(
-    ...all.map(([key, label, n]) =>
-      el('li', {}, el('button', { 'data-cat': key, 'aria-current': String(state.category === key), onclick: () => setCategory(key) }, label, el('span', { class: 'count', text: n }))),
-    ),
-  );
+const address = ({ app, view, category = 'all' }) => (app ? `#/app/${app}` : `#/${view}${category === 'all' ? '' : `/${encodeURIComponent(category)}`}`);
+
+function go(place) {
+  const hash = address(place);
+  if (location.hash === hash) readAddress();
+  else location.hash = hash; // readAddress follows from the hashchange event
 }
 
-function versionRow(a) {
-  const row = el('div', { class: 'versions' });
+function readAddress() {
+  let parts = [];
+  try {
+    parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  } catch {
+    /* a mangled address: fall through to the default view */
+  }
+  const before = state.app;
+  if (parts[0] === 'app' && byId(parts[1])) state.app = parts[1];
+  else {
+    state.app = null;
+    state.view = Object.hasOwn(IN_VIEW, parts[0]) ? parts[0] : apps().some((a) => a.installed) ? 'installed' : 'discover';
+    state.category = (state.data?.categories ?? []).includes(parts[1]) ? parts[1] : 'all';
+  }
+  render();
+  if (state.app && state.app !== before) {
+    window.scrollTo(0, $('#main').offsetTop);
+    $('#headline').focus({ preventScroll: true });
+  }
+}
+
+const toList = () => go({ view: state.view, category: state.category });
+
+function clearSearch() {
+  state.query = '';
+  $('#search').value = '';
+}
+
+// ───────────── rendering: the left column ─────────────
+
+const leaf = (attrs, mark, label, n) =>
+  el('button', { type: 'button', class: 'leaf', ...attrs }, mark, el('span', { class: 'name', text: label }), n == null ? null : el('span', { class: 'count', text: n }));
+const dot = (a) => el('span', { class: `dot${a.installed ? ' ok' : ''}`, 'aria-hidden': 'true' });
+const current = (on) => (on ? 'page' : false);
+
+function renderNav() {
+  $('#nav-views').replaceChildren(
+    ...VIEWS.map(([view, label]) => {
+      const open = () => {
+        clearSearch();
+        go({ view });
+      };
+      return el('li', {}, leaf({ 'data-view': view, 'aria-current': current(!state.app && state.view === view), onclick: open }, icon(view), label, apps().filter(IN_VIEW[view]).length));
+    }),
+  );
+  const open = state.app ? byId(state.app).manifest.category : state.category;
+  const here = inView();
+  $('#nav-cats').replaceChildren(
+    ...state.data.categories.map((c) => {
+      const list = here.filter((a) => a.manifest.category === c);
+      const isOpen = open === c;
+      const branch =
+        isOpen && list.length
+          ? el('ul', { class: 'branch' }, list.map((a) => el('li', {}, leaf({ 'data-app': a.id, 'aria-current': current(state.app === a.id), onclick: () => go({ app: a.id }) }, dot(a), a.manifest.name))))
+          : null;
+      const attrs = {
+        class: 'leaf twig',
+        'data-cat': c,
+        'aria-expanded': String(isOpen),
+        'aria-current': current(!state.app && isOpen),
+        // A second click closes the branch and shows the whole view again.
+        onclick: () => go({ view: state.view, category: isOpen && !state.app ? 'all' : c }),
+      };
+      return el('li', {}, leaf(attrs, el('span', { class: 'box', 'aria-hidden': 'true' }), c, list.length), branch);
+    }),
+  );
+  const n = apps().filter((a) => a.installed).length;
+  $('#blurb').replaceChildren(el('strong', { text: 'VibeKey' }), ` keeps your programs in one folder you can carry. ${n ? `${count(n, 'app')} installed here.` : 'Nothing is installed here yet.'}`);
+}
+
+// ───────────── rendering: lists ─────────────
+
+function versionText(a) {
+  const m = a.manifest;
   const latest = a.update?.latest;
   if (a.installed) {
-    row.append(el('span', {}, 'Installed ', el('b', { text: a.installed.version })));
-    if (latest && a.manifest.type !== 'local-app') row.append(el('span', {}, 'Latest ', el('b', { text: latest })));
-    if (a.update?.available) row.append(el('span', { class: 'badge', text: 'Update available' }));
-    else if (a.manifest.type === 'local-app') row.append(el('span', { class: 'badge local', text: a.installed.method === 'reference' ? 'Live folder' : 'Local copy' }));
-  } else if (a.manifest.type === 'local-app') {
-    row.append(el('span', { class: 'badge local', text: 'Local app' }));
-  } else {
-    row.append(el('span', { class: 'muted' }, latest ? `Latest ${latest}` : a.manifest.repo ?? (a.manifest.version ? `Version ${a.manifest.version}` : '')));
-    if (a.update && a.update.resolved === false) row.append(el('span', { class: 'badge', title: a.update.error ?? '', text: 'Unresolved' }));
+    if (hasUpdate(a)) return [el('span', { class: 'badge', text: 'Update available' }), ` ${a.installed.version} → ${latest}`];
+    return m.type === 'local-app' ? (a.installed.method === 'reference' ? 'Linked folder' : 'Local copy') : `Installed, ${a.installed.version}`;
   }
-  return row;
+  if (a.update?.resolved === false) return 'Latest version unknown';
+  return latest ?? m.version ?? (m.type === 'local-app' ? 'Local app' : null);
 }
 
 function pinButton(a) {
-  return el(
-    'button',
-    { class: 'pin', 'aria-pressed': String(a.pinned), 'aria-label': `${a.pinned ? 'Unpin' : 'Pin'} ${a.manifest.name}`, title: a.pinned ? 'Unpin' : 'Pin to Favorites', onclick: () => run(() => api(`pin/${a.id}`, { method: 'POST', body: { pinned: !a.pinned } })) },
-    (() => {
-      const ns = 'http://www.w3.org/2000/svg';
-      const svg = document.createElementNS(ns, 'svg');
-      svg.setAttribute('width', '16');
-      svg.setAttribute('height', '16');
-      svg.setAttribute('viewBox', '0 0 24 24');
-      const p = document.createElementNS(ns, 'path');
-      p.setAttribute('d', 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z');
-      svg.append(p);
-      return svg;
-    })(),
-  );
+  const label = `${a.pinned ? 'Remove' : 'Add'} ${a.manifest.name} ${a.pinned ? 'from' : 'to'} Favorites`;
+  const toggle = () => run(() => api(`pin/${a.id}`, { method: 'POST', body: { pinned: !a.pinned } }));
+  return el('button', { type: 'button', class: 'pin', 'data-act': 'pin', 'aria-pressed': String(a.pinned), 'aria-label': label, title: label, onclick: toggle }, icon('favorites'));
 }
 
-function githubUrl(a) {
-  const m = a.manifest;
-  if (m.repo) return `https://github.com/${m.repo}`;
-  return m.homepage && m.homepage.startsWith('https://') ? m.homepage : null;
+const actButton = (a, act, label, glyph, onclick, style = '', disabled = false) =>
+  el('button', { type: 'button', class: `btn ${style}`, 'data-act': act, disabled, 'aria-label': style === 'small' ? `${label} ${a.manifest.name}` : false, onclick }, icon(glyph), label);
+
+/** Install, Launch and Update: the same on a card and on the app's page. */
+function mainActions(a, size = '') {
+  const busy = state.jobs.has(a.id);
+  if (!a.installed) return [actButton(a, 'install', 'Install', 'download', () => startJob(a, 'install'), size || 'primary', busy)];
+  return [
+    actButton(a, 'launch', 'Launch', 'play', () => launch(a), size || 'primary', busy),
+    hasUpdate(a) ? actButton(a, 'update', 'Update', 'updates', () => startJob(a, 'update'), size, busy) : null,
+  ];
 }
 
 function card(a) {
   const m = a.manifest;
-  const job = state.jobs.get(a.id);
-  const status = state.rowStatus.get(a.id);
-  const busy = !!job && !job.error;
-  const actions = el('div', { class: 'actions' });
-  if (a.installed) {
-    actions.append(el('button', { class: 'btn btn-primary btn-sm', 'data-act': 'launch', disabled: busy, onclick: () => launch(a) }, 'Launch'));
-    if (hasUpdate(a)) actions.append(el('button', { class: 'btn btn-warn btn-sm', 'data-act': 'update', disabled: busy, onclick: () => startJob(a, 'update') }, 'Update'));
-    actions.append(el('button', { class: 'btn btn-sm', 'data-act': 'folder', onclick: () => run(() => api(`open-folder/${a.id}`, { method: 'POST' })) }, 'Open Folder'));
-  } else {
-    actions.append(el('button', { class: 'btn btn-primary btn-sm', 'data-act': 'install', disabled: busy, onclick: () => startJob(a, 'install') }, 'Install'));
-  }
-  const gh = githubUrl(a);
-  if (gh) actions.append(el('a', { class: 'btn btn-ghost btn-sm', href: gh, target: '_blank', rel: 'noopener noreferrer', 'data-act': 'github' }, 'GitHub'));
-  if (a.installed) actions.append(menu(a, busy));
-
+  const version = versionText(a);
   return el(
     'article',
-    { class: 'card', role: 'listitem', 'data-id': a.id },
-    el(
-      'div',
-      { class: 'card-top' },
-      el('div', { class: 'tile', style: `background:hsl(${hue(a.id)} 45% 38%)`, 'aria-hidden': 'true', text: m.name.trim()[0]?.toUpperCase() ?? '?' }),
-      el('div', { class: 'card-title' }, el('h3', { text: m.name, title: m.name }), el('div', { class: 'cat', text: m.category })),
-      pinButton(a),
-    ),
-    el('p', { class: 'desc', text: m.description, title: m.description }),
-    versionRow(a),
-    state.view === 'kit' && m.offlineNote ? el('p', { class: 'offline-note' }, el('b', { text: 'Offline: ' }), m.offlineNote) : null,
-    job && !job.error ? progressBar(job) : null,
-    status ? el('div', { class: `status${status.err ? ' err' : ''}`, text: status.text }) : null,
-    actions,
+    { class: 'card', role: 'listitem', 'data-id': a.id, 'data-category': m.category },
+    el('div', { class: 'card-top' }, appIcon(m), dot(a)),
+    el('h3', {}, el('button', { type: 'button', class: 'card-open', 'data-act': 'open', onclick: () => go({ app: a.id }) }, m.name)),
+    state.view === 'kit' && m.offlineNote ? el('p', { class: 'offline-note' }, el('b', { text: 'Offline: ' }), m.offlineNote) : el('p', { class: 'desc', text: m.description }),
+    version && el('p', { class: 'versions' }, version),
+    jobBlock(a),
+    el('div', { class: 'card-actions' }, mainActions(a, 'small'), pinButton(a)),
   );
 }
 
-function progressBar(job) {
-  const p = job.progress;
-  const pct = p?.total && p.received != null ? Math.min(100, Math.round((p.received / p.total) * 100)) : null;
-  const bar = el('div', { class: `progress${pct == null ? ' indeterminate' : ''}`, role: 'progressbar', 'aria-label': 'Working' }, el('i', { style: pct == null ? '' : `width:${pct}%` }));
-  const label = p ? `${p.phase}${p.message ? `: ${p.message}` : ''}${pct != null ? ` ${pct}%` : ''}` : 'starting…';
-  return el('div', {}, bar, el('div', { class: 'status', text: label }));
+const PHASES = { resolve: 'Finding the latest version', download: 'Downloading', verify: 'Checking the download', extract: 'Unpacking', setup: 'Setting up', swap: 'Finishing', done: 'Finishing' };
+
+function jobBlock(a) {
+  const job = state.jobs.get(a.id);
+  if (job) {
+    const block = el('div', { class: 'job', 'data-job': a.id }, el('div', { class: 'bar', role: 'progressbar', 'aria-label': `Progress for ${a.manifest.name}` }, el('i')), el('p', { class: 'job-text' }));
+    paintJob(block, job);
+    return block;
+  }
+  const failure = state.failures.get(a.id);
+  return failure ? el('p', { class: 'failure', text: failure }) : null;
 }
 
-function menu(a, busy) {
-  const open = state.openMenu === a.id;
-  const wrap = el('div', { class: 'menu more' });
-  wrap.append(el('button', { class: 'btn btn-ghost btn-sm', 'aria-haspopup': 'menu', 'aria-expanded': String(open), 'aria-label': `More actions for ${a.manifest.name}`, 'data-act': 'more', onclick: (e) => { e.stopPropagation(); state.openMenu = open ? null : a.id; render(); } }, 'More'));
-  if (open) {
-    wrap.append(
-      el(
-        'div',
-        { class: 'menu-pop', role: 'menu' },
-        el('button', { role: 'menuitem', 'data-act': 'rollback', disabled: !a.hasRollback || busy, onclick: () => doRollback(a) }, a.hasRollback ? 'Roll back to previous' : 'No previous version'),
-        el('button', { role: 'menuitem', 'data-act': 'remove', class: 'danger', disabled: busy, onclick: () => doRemove(a) }, 'Uninstall'),
-      ),
-    );
+/** Progress arrives several times a second, so it is painted in place: redrawing the page would drop focus. */
+function paintJob(block, { progress: p }) {
+  const pct = p?.total && p.received != null ? Math.min(100, Math.round((p.received / p.total) * 100)) : null;
+  const bar = $('.bar', block);
+  bar.classList.toggle('unknown', pct == null);
+  $('i', bar).style.width = pct == null ? '' : `${pct}%`;
+  if (pct == null) bar.removeAttribute('aria-valuenow');
+  else bar.setAttribute('aria-valuenow', pct);
+  const what = PHASES[p?.phase] ?? 'Starting';
+  $('.job-text', block).textContent = pct == null ? `${what}${p?.phase === 'setup' && p.message ? `: ${p.message}` : ''}…` : `${what}, ${pct}% of ${fmtBytes(p.total)}`;
+}
+
+function headline() {
+  const n = inView().length;
+  if (state.category !== 'all') return `${count(inView().filter((a) => a.manifest.category === state.category).length, 'app')} in ${state.category}.`;
+  switch (state.view) {
+    case 'favorites':
+      return n ? `${count(n, 'favorite')}.` : 'No favorites yet.';
+    case 'installed': {
+      const updates = apps().filter(hasUpdate).length;
+      return n ? `${count(n, 'app')} installed${updates ? `, ${updates} with an update` : ''}.` : 'Nothing installed yet.';
+    }
+    case 'kit':
+      return 'Tools that keep working when the internet does not.';
+    case 'updates':
+      return n ? `${count(n, 'update')} ready to install.` : state.data.lastCheckedAt ? 'Everything is up to date.' : 'Updates have not been checked yet.';
+    default:
+      return `${count(n, 'app')} to choose from.`;
   }
-  return wrap;
+}
+
+function headActions() {
+  const btn = (id, label, glyph, onclick, primary = false, disabled = false) => el('button', { type: 'button', class: `btn${primary ? ' primary' : ''}`, id, disabled, onclick }, icon(glyph), label);
+  if (state.view === 'discover') return [btn('btn-add', 'Add from GitHub', 'plus', openAdd)];
+  if (state.view === 'kit') {
+    const missing = kitMissing();
+    if (!missing.length) return [];
+    const none = missing.length === apps().filter(inKit).length;
+    return [btn('kit-install', state.batch === 'install' ? 'Installing…' : none ? 'Install all' : `Install the other ${missing.length}`, 'download', installKit, true, !!state.batch)];
+  }
+  if (state.view === 'favorites') return [];
+  const updates = apps().filter(hasUpdate);
+  return [
+    updates.length ? btn('btn-update-all', state.batch === 'update' ? 'Updating…' : updates.length === 1 ? 'Install the update' : `Update all ${updates.length}`, 'download', () => workThrough('update', updates), true, !!state.batch) : null,
+    btn('btn-check-now', state.checking ? 'Checking…' : 'Check for updates', 'updates', checkUpdates, false, state.checking),
+  ];
+}
+
+function emptyText() {
+  if (state.query.trim()) return `No apps match “${state.query.trim()}” in this list.`;
+  if (state.category !== 'all') return 'Nothing in this list belongs to this category.';
+  return {
+    favorites: 'Use the star on any app to keep it in this list.',
+    installed: 'Open Discover to install your first app.',
+    kit: 'No Power Kit tools are available on this system.',
+    updates: state.data.lastCheckedAt ? '' : 'Check for updates to compare your apps with their latest versions.',
+    discover: 'All catalogs are turned off. Open Portable folder to turn one on.',
+  }[state.view];
+}
+
+const PICTURES = { discover: ['🧰', '🎨', '📚', '🗺️', '💡'], kit: ['📻', '🔦', '🧭', '🔋', '📚'] };
+
+function renderList() {
+  const list = visibleApps();
+  $('#eyebrow').replaceChildren(viewName());
+  $('#headline').textContent = headline();
+  $('#lede').hidden = true;
+  $('#head-actions').replaceChildren(...headActions().filter(Boolean));
+  $('#grid').replaceChildren(...list.map(card));
+  const text = list.length ? '' : emptyText();
+  const elsewhere = !list.length && state.query.trim() && (state.view !== 'discover' || state.category !== 'all');
+  $('#empty').hidden = !text;
+  $('#empty').replaceChildren(text, ...(elsewhere ? [' ', el('button', { type: 'button', class: 'link', onclick: () => go({ view: 'discover' }) }, 'Search the whole catalog')] : []));
+  // The picture: what the category or view is about, or the visitor's own apps.
+  if (state.category !== 'all') return [categoryEmoji(state.category), ...list.map((a) => appEmoji(a.manifest))];
+  if (PICTURES[state.view]) return PICTURES[state.view];
+  const own = inView().map((a) => appEmoji(a.manifest));
+  return own.length ? own : ['📦'];
+}
+
+// ───────────── rendering: one app ─────────────
+
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
+};
+
+function website(a) {
+  const m = a.manifest;
+  if (m.repo) return [`https://github.com/${m.repo}`, 'GitHub'];
+  if (!m.homepage?.startsWith('https://')) return null;
+  return [m.homepage, hostOf(m.homepage) === 'github.com' ? 'GitHub' : 'Website'];
+}
+
+function renderApp(a) {
+  const m = a.manifest;
+  const on = a.installed;
+  const busy = state.jobs.has(a.id);
+  const link = website(a);
+  $('#eyebrow').replaceChildren(el('button', { type: 'button', class: 'link', 'data-act': 'back', onclick: toList }, viewName()), el('span', { 'aria-hidden': 'true', text: '/' }), m.category);
+  $('#headline').textContent = m.name;
+  $('#lede').textContent = m.description;
+  $('#lede').hidden = false;
+  $('#head-actions').replaceChildren(
+    ...[
+      ...mainActions(a),
+      on && actButton(a, 'folder', 'Open folder', 'folder', () => run(() => api(`open-folder/${a.id}`, { method: 'POST' }))),
+      link && el('a', { class: 'btn', href: link[0], target: '_blank', rel: 'noopener noreferrer', 'data-act': 'website' }, icon('out'), link[1]),
+      a.hasRollback && actButton(a, 'rollback', 'Roll back', 'back', () => change(a, 'rollback'), '', busy),
+      on && actButton(a, 'remove', 'Uninstall', 'bin', () => doRemove(a), 'ghost', busy),
+      pinButton(a),
+    ].filter(Boolean),
+  );
+
+  const fact = (label, value) => el('div', {}, el('dt', { text: label }), el('dd', { text: value }));
+  const para = (label, ...text) => el('p', {}, el('b', { text: `${label} ` }), ...text);
+  const local = m.type === 'local-app';
+  const changed = on && new Date(on.updatedAt ?? on.installedAt);
+  const opens = m.launch?.console ? 'It opens in a terminal window.' : ['static', 'url'].includes(m.launch?.kind) || m.launch?.openUrl ? 'It opens in your browser.' : null;
+  const notes = [
+    m.offlineNote && para('Offline.', m.offlineNote),
+    opens && para('Launching.', opens),
+    on && para('Files.', 'The program is in ', el('code', { text: on.path }), on.method === 'reference' ? '. VibeKey links to that folder and does not change it.' : [' and its data is in ', el('code', { text: `Data/${a.id}` }), '. Uninstalling keeps the data.']),
+    ...(on?.warnings ?? []).map((w) => para('Note.', w)),
+  ].filter(Boolean);
+  $('#page').replaceChildren(
+    ...[
+      jobBlock(a),
+      el(
+        'dl',
+        { class: 'meta' },
+        fact('Installed', on ? (local ? 'Yes' : on.version) : 'No'),
+        fact('Latest', a.update?.resolved === false ? 'Could not be checked' : a.update?.latest ?? m.version ?? (local ? 'Local app' : 'Not checked yet')),
+        on ? fact('Last changed', changed.toLocaleDateString(undefined, { dateStyle: 'medium' })) : fact('From', m.repo ?? hostOf(m.url ?? m.homepage) ?? 'This computer'),
+        fact('License', m.license ?? 'Not stated'),
+      ),
+      notes.length > 0 && el('div', { class: 'prose' }, notes),
+    ].filter(Boolean),
+  );
+  return [appEmoji(m)];
+}
+
+// ───────────── rendering: the page as a whole ─────────────
+
+const hero = { emoji: null, drawn: '' };
+function drawHero(emoji = hero.emoji) {
+  if (!emoji) return;
+  hero.emoji = emoji;
+  const { clientWidth: w, clientHeight: h } = $('#hero');
+  const key = [w, h, document.documentElement.dataset.theme, ...new Set(emoji)].slice(0, 8).join();
+  if (!w || key === hero.drawn) return;
+  hero.drawn = key;
+  halftone($('#hero'), emoji);
 }
 
 function render() {
   if (!state.data) return;
+  if (state.app && !byId(state.app)) state.app = null;
+  // Redrawing replaces the control someone just used, so keyboard focus moves to its successor.
+  const f = document.activeElement;
+  const key = ['act', 'view', 'cat', 'app'].find((k) => f?.dataset?.[k]);
+  const inCard = f?.closest?.('.card')?.dataset.id;
+  const same = f?.id ? `#${CSS.escape(f.id)}` : key && `${inCard ? `.card[data-id="${CSS.escape(inCard)}"] ` : ''}[data-${key}="${CSS.escape(f.dataset[key])}"]`;
+
+  const a = state.app ? byId(state.app) : null;
+  document.title = a ? `${a.manifest.name} · VibeKey` : 'VibeKey';
+  document.body.classList.toggle('on-app', !!a);
+  $('#grid').hidden = !!a;
+  $('#page').hidden = !a;
+  if (a) $('#empty').hidden = true;
   renderNav();
-  const list = visibleApps();
-  const viewLabel = VIEWS.find(([k]) => k === state.view)[1];
-  const nUpdates = apps().filter(hasUpdate).length;
-  $('#view-title').textContent = state.view === 'updates' ? `Updates (${nUpdates})` : viewLabel;
-  $('#view-count').textContent = `${list.length} ${list.length === 1 ? 'app' : 'apps'}${state.category !== 'all' ? ` in ${state.category}` : ''}`;
-  $('#last-checked').textContent = state.data.lastCheckedAt ? `Checked ${new Date(state.data.lastCheckedAt).toLocaleTimeString()}` : 'Updates not checked yet';
-  renderKit();
-  $('#grid').replaceChildren(...list.map(card));
-  const empty = $('#empty');
-  empty.hidden = list.length > 0;
-  if (list.length === 0) {
-    empty.textContent =
-      state.query ? `No apps match “${state.query}”.` :
-      state.view === 'favorites' ? 'Nothing pinned yet. Use the star on any app to pin it here.' :
-      state.view === 'installed' ? 'Nothing installed yet. Open Discover Catalog to install your first app.' :
-      state.view === 'kit' ? 'No Power Kit tools are available on this system.' :
-      state.view === 'updates' ? (state.data.lastCheckedAt ? 'Everything is up to date.' : 'Run “Check updates” to look for new versions.') :
-      'No apps in this category.';
-  }
+  const emoji = a ? renderApp(a) : renderList();
+  renderStatus();
+  renderLog();
+  drawHero(emoji);
+  if (same && !f.isConnected) $(same)?.focus({ preventScroll: true });
 }
+
+function renderStatus() {
+  const updates = apps().filter(hasUpdate).length;
+  const at = state.data.lastCheckedAt;
+  $('#check-dot').className = `dot${updates ? ' warn' : at ? ' ok' : ''}`;
+  $('#check-word').textContent = state.checking ? 'Checking…' : updates ? `${updates} ready` : at ? 'Up to date' : 'Check now';
+  $('#check-word').className = `word${updates && !state.checking ? ' warn' : ''}`;
+  $('#btn-check').disabled = state.checking;
+  $('#last-checked').textContent = at ? `Checked ${new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : 'Not checked yet';
+  const all = apps().filter(inKit).length;
+  const have = all - kitMissing().length;
+  $('#kit-dot').className = `dot${have && have === all ? ' ok' : ''}`;
+  $('#kit-word').textContent = have === all ? 'Complete' : have ? 'Incomplete' : 'Not installed';
+  $('#kit-summary').textContent = `${have} of ${all} installed`;
+}
+
+function renderLog() {
+  const time = (d) => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const entry = (mark, name, word, ...detail) => el('li', { class: 'entry' }, el('span', { class: `dot ${mark}`, 'aria-hidden': 'true' }), el('span', { class: 'tag', text: name }), el('span', { class: 'word', text: word }), el('div', { class: 'detail' }, ...detail));
+  const running = [...state.jobs.keys()].map(byId).filter(Boolean);
+  const rows = [
+    ...running.map((a) => entry('', a.manifest.name, 'Working', jobBlock(a))),
+    ...state.log.map((l) => entry(l.err ? 'bad' : 'ok', l.name, time(l.at), l.text)),
+  ];
+  $('#log').replaceChildren(...(rows.length ? rows : [el('li', { class: 'nothing', text: 'Installs, updates and launches are listed here.' })]));
+  $('#log-clear').hidden = !state.log.length;
+}
+
+// ───────────── actions ─────────────
 
 // The multi-gigabyte installer goes last, so everything else is ready while it downloads.
 const kitMissing = () => apps().filter((a) => inKit(a) && !a.installed).sort((a, b) => (a.manifest.type === 'github-installer') - (b.manifest.type === 'github-installer'));
-
-function renderKit() {
-  $('#kit').hidden = state.view !== 'kit';
-  const all = apps().filter(inKit);
-  const missing = kitMissing();
-  $('#kit-summary').textContent = `${all.length - missing.length} of ${all.length} installed`;
-  const button = $('#kit-install');
-  button.hidden = missing.length === 0;
-  button.disabled = state.kitRunning;
-  button.textContent = state.kitRunning ? 'Installing…' : missing.length === all.length ? 'Install all' : `Install the other ${missing.length}`;
-}
 
 async function installKit() {
   const missing = kitMissing();
   const big = missing.find((a) => a.manifest.type === 'github-installer');
   const warning = big ? `\n\n${big.manifest.name} downloads several GB and needs about 10 GB free. It is installed last.` : '';
-  if (!missing.length || !confirm(`Install ${missing.length} ${missing.length === 1 ? 'tool' : 'tools'}?${warning}`)) return;
-  state.kitRunning = true;
+  if (missing.length && confirm(`Install ${count(missing.length, 'tool')}?${warning}`)) await workThrough('install', missing);
+}
+
+/** One at a time: a failure is reported on its own card and the rest still go ahead. */
+async function workThrough(kind, list) {
+  if (state.batch) return;
+  state.batch = kind;
   render();
   try {
-    // One at a time: a failure is reported on its own card and the rest still install.
-    for (const a of missing) await startJob(a, 'install');
+    for (const a of list) if (!state.jobs.has(a.id)) await startJob(a, kind);
   } finally {
-    state.kitRunning = false;
+    state.batch = null;
     render();
   }
 }
-
-// ───────────── actions ─────────────
-
-function setView(v) { state.view = v; render(); }
-function setCategory(c) { state.category = c; render(); }
 
 async function run(fn) {
   try {
@@ -310,27 +496,32 @@ async function run(fn) {
 }
 
 async function launch(a) {
+  const { name } = a.manifest;
   try {
     const plan = await api(`launch/${a.id}`, { method: 'POST' });
-    toast(`Launched ${a.manifest.name}${plan.description ? ` — ${plan.description}` : ''}`);
+    toast(`Launched ${name}`);
+    note(name, plan.description ? `Launched: ${plan.description}` : 'Launched');
   } catch (e) {
     toast(e.message, true);
+    note(name, e.message, true);
   }
 }
 
-async function doRollback(a) {
-  state.openMenu = null;
-  await run(async () => toast((await api(`rollback/${a.id}`, { method: 'POST' })).message));
-}
+/** Roll back or uninstall. */
+const change = (a, action) =>
+  run(async () => {
+    const { message } = await api(`${action}/${a.id}`, { method: 'POST' });
+    state.failures.delete(a.id);
+    toast(message);
+    note(a.manifest.name, message);
+  });
 
 async function doRemove(a) {
-  state.openMenu = null;
-  if (!confirm(`Uninstall ${a.manifest.name}? Your data in Data/${a.id}/ is kept.`)) return render();
-  await run(async () => toast((await api(`remove/${a.id}`, { method: 'POST' })).message));
+  if (confirm(`Uninstall ${a.manifest.name}? Your data in Data/${a.id}/ is kept.`)) await change(a, 'remove');
 }
 
 async function startJob(a, kind) {
-  state.rowStatus.delete(a.id);
+  state.failures.delete(a.id);
   try {
     const job = await api(`${kind}/${a.id}`, { method: 'POST' });
     await trackJob(a.id, job.id, a.manifest.name);
@@ -339,63 +530,67 @@ async function startJob(a, kind) {
   }
 }
 
+/** Follow a job to its end. Asking again about a job already followed returns the same promise. */
 function trackJob(appId, jobId, name) {
-  state.jobs.set(appId, { jobId, progress: null });
+  const known = state.jobs.get(appId);
+  if (known?.jobId === jobId) return known.done;
+  const cur = { jobId, progress: null };
+  state.jobs.set(appId, cur);
+  cur.done = followJob(appId, cur, name);
+  return cur.done;
+}
+
+async function followJob(appId, cur, name) {
   render();
-  let finished;
-  const done = new Promise((resolve) => (finished = resolve));
-  const tick = async () => {
-    try {
-      const job = await api(`jobs/${jobId}`);
-      const cur = state.jobs.get(appId);
-      if (!cur) return finished();
-      if (job.status === 'running') {
-        cur.progress = job.progress ?? null;
-        render();
-        setTimeout(tick, 350);
-        return;
-      }
-      state.jobs.delete(appId);
-      if (job.status === 'error') {
-        state.rowStatus.set(appId, { text: job.error, err: true });
-        toast(`${name}: ${job.error}`, true);
-      } else {
-        const r = job.results?.[0];
-        if (r) toast(r.message);
-        for (const w of r?.warnings ?? []) if (/not found/.test(w)) toast(w, true);
-      }
-      await refresh();
-      finished();
-    } catch (e) {
-      state.jobs.delete(appId);
-      toast(e.message, true);
-      render();
-      finished();
+  try {
+    let job;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 350));
+      job = await api(`jobs/${cur.jobId}`);
+      if (job.status !== 'running') break;
+      cur.progress = job.progress ?? null;
+      for (const block of document.querySelectorAll(`[data-job="${CSS.escape(appId)}"]`)) paintJob(block, cur);
     }
-  };
-  setTimeout(tick, 200);
-  return done;
+    state.jobs.delete(appId);
+    if (job.status === 'error') {
+      state.failures.set(appId, job.error);
+      toast(`${name}: ${job.error}`, true);
+      note(name, job.error, true);
+    } else {
+      const r = job.results?.[0];
+      if (r) {
+        toast(r.message);
+        note(name, r.message);
+      }
+      for (const w of r?.warnings ?? []) if (/not found/.test(w)) toast(w, true);
+    }
+    await refresh();
+  } catch (e) {
+    state.jobs.delete(appId);
+    toast(e.message, true);
+    render();
+  }
 }
 
 async function checkUpdates() {
   if (state.checking) return;
   state.checking = true;
-  const btn = $('#btn-check');
-  btn.disabled = true;
-  btn.textContent = 'Checking…';
+  render();
   try {
     const { results } = await api('check-updates', { method: 'POST', body: { catalog: true } });
     const n = results.filter((r) => r.available).length;
     const bad = results.filter((r) => !r.resolved).length;
-    toast(n ? `${n} update${n === 1 ? '' : 's'} available` : 'Everything is up to date' + (bad ? ` (${bad} could not be checked)` : ''), false);
+    const text = `${n ? `${count(n, 'update')} available` : 'Everything is up to date'}${bad ? `. ${count(bad, 'app')} could not be checked` : ''}`;
+    toast(text);
+    note('Updates', text);
+    state.checking = false;
     await refresh();
-    if (n) setView('updates');
+    if (n) go({ view: 'updates' });
   } catch (e) {
     toast(e.message, true);
   } finally {
     state.checking = false;
-    btn.disabled = false;
-    btn.textContent = 'Check updates';
+    render();
   }
 }
 
@@ -424,12 +619,11 @@ async function inspect() {
   try {
     const r = await api('inspect', { method: 'POST', body: { input } });
     state.inspected = r;
-    const summary = $('#add-summary');
-    summary.replaceChildren(
+    $('#add-summary').replaceChildren(
       el('strong', { text: r.repo.fullName }),
-      el('span', { class: 'muted', text: r.repo.description ?? 'No description' }),
+      el('span', { class: 'dim', text: r.repo.description ?? 'No description' }),
       el('span', {}, `Detected: ${r.detection.reason}`),
-      el('span', { class: 'muted', text: `${r.repo.license ?? 'No license'} · default branch ${r.repo.defaultBranch}${r.repo.latestRelease ? ` · latest release ${r.repo.latestRelease}` : ''}` }),
+      el('span', { class: 'dim', text: `${r.repo.license ?? 'No license'}, default branch ${r.repo.defaultBranch}${r.repo.latestRelease ? `, latest release ${r.repo.latestRelease}` : ''}` }),
     );
     $('#add-warnings').replaceChildren(...r.warnings.map((w) => el('li', { text: w })));
     $('#add-category').value = r.manifest.category;
@@ -462,104 +656,117 @@ async function saveManifest(install) {
     const r = await api('add', { method: 'POST', body: { manifest, install } });
     $('#dlg-add').close();
     toast(`${r.manifest.name} added to your catalog`);
-    await refresh();
-    state.view = 'discover';
-    state.category = 'all';
-    render();
-    if (install && r.job) trackJob(r.manifest.id, r.job.id, r.manifest.name);
+    await refresh(); // also starts following the install
+    go({ app: r.manifest.id });
   } catch (e) {
     err.textContent = e.message;
     err.hidden = false;
   }
 }
 
-// ───────────── Portable health ─────────────
+// ───────────── Portable folder ─────────────
 
-async function loadHealthBadge() {
+async function loadHealthBadge(fresh = false) {
   try {
-    const h = await api('health');
-    $('#health-dot').className = `health-dot ${h.portable && h.healthy ? 'ok' : 'bad'}`;
-    $('#health-label').textContent = h.portable && h.healthy ? 'Portable · self-contained' : 'Portable · needs attention';
-    $('#health-sub').textContent = `${fmtBytes(h.bytes.total)} · ${h.installedCount} installed`;
+    const h = await api(`health${fresh ? '?fresh' : ''}`);
+    const broken = h.apps.filter((a) => !a.ok).length;
+    const ok = h.portable && !broken && !h.catalogErrors.length;
+    $('#health-dot').className = `dot ${ok ? 'ok' : 'bad'}`;
+    $('#health-word').textContent = ok ? 'Good' : 'Needs attention';
+    $('#health-word').className = `word${ok ? '' : ' bad'}`;
+    $('#health-label').textContent = `${fmtBytes(h.bytes.total)}, ${count(h.installedCount, 'app')} installed`;
+    $('#health-sub').textContent = broken ? count(broken, 'broken app') : h.catalogErrors.length ? 'Part of a catalog could not be read' : '';
     return h;
-  } catch (e) {
-    $('#health-sub').textContent = 'unavailable';
+  } catch {
+    $('#health-label').textContent = 'Could not be checked';
     return null;
   }
 }
 
 async function openHealth() {
-  const h = await loadHealthBadge();
-  if (!h) return toast('Could not read portable health', true);
-  const total = Math.max(1, h.bytes.apps + h.bytes.data);
-  const body = $('#health-body');
+  const h = await loadHealthBadge(true);
+  if (!h) return toast('The portable folder could not be checked', true);
+  state.data = await api('state'); // the check also re-reads the catalogs
+  render();
   const broken = h.apps.filter((a) => !a.ok);
-  // replaceChildren() would print a null as text, so drop the absent sections.
-  body.replaceChildren(...[
-    el('p', { class: h.portable ? '' : 'error', text: h.portable ? 'Everything VibeKey needs lives inside one folder. Copy or move it to another drive and it keeps working.' : 'Some entries point outside the root and will not travel with it.' }),
-    broken.length ? el('h3', { text: `Broken apps (${broken.length})` }) : null,
-    broken.length
-      ? el('ul', { class: 'checks', id: 'health-broken' }, broken.map((a) => el('li', {}, el('span', { class: 'mark bad', text: '!' }), el('div', {}, a.name === a.id ? a.id : `${a.name} (${h.appsDir}/${a.id})`, ...a.problems.map((p) => el('small', { text: p.message }))))))
-      : null,
-    el(
-      'dl',
-      { class: 'kv' },
-      el('dt', { text: 'Root folder' }), el('dd', { text: h.root }),
-      el('dt', { text: 'Disk footprint' }), el('dd', { text: `${fmtBytes(h.bytes.total)} total` }),
-      el('dt', { text: 'Apps' }), el('dd', { text: fmtBytes(h.bytes.apps) }),
-      el('dt', { text: 'Your data' }), el('dd', { text: fmtBytes(h.bytes.data) }),
-      el('dt', { text: 'Rollback copies' }), el('dd', { text: fmtBytes(h.bytes.rollback) }),
-      el('dt', { text: 'Runtime' }), el('dd', { text: `${h.platform}, Node ${h.node}` }),
-    ),
-    el('div', { class: 'sizebar', 'aria-hidden': 'true' }, el('i', { style: `width:${(h.bytes.apps / total) * 100}%` }), el('i', { style: `width:${(h.bytes.data / total) * 100}%` })),
-    el('ul', { class: 'checks' }, h.checks.map((c) => el('li', {}, el('span', { class: `mark${c.ok ? '' : ' bad'}`, text: c.ok ? '✓' : '!' }), el('div', {}, c.label, el('small', { text: c.detail }))))),
-    h.rate?.remaining != null ? el('p', { class: 'muted small', text: `GitHub API: ${h.rate.remaining}/${h.rate.limit} requests left${h.rate.authenticated ? ' (authenticated)' : ''}.` }) : null,
+  const line = (ok, label, ...details) => el('li', {}, el('span', { class: `dot ${ok ? 'ok' : 'bad'}`, role: 'img', 'aria-label': ok ? 'Good' : 'Problem' }), el('div', {}, label, details.map((d) => el('small', { text: d }))));
+  const facts = [
+    ['Folder', h.root],
+    ['Apps', fmtBytes(h.bytes.apps)],
+    ['Your data', fmtBytes(h.bytes.data)],
+    ['Rollback copies', fmtBytes(h.bytes.rollback)],
+    ['Total', fmtBytes(h.bytes.total)],
+    ['System', `${h.platform}, Node ${h.node}`],
+  ];
+  if (h.rate?.remaining != null) facts.push(['GitHub requests', `${h.rate.remaining} of ${h.rate.limit} left${h.rate.authenticated ? ', signed in' : ''}`]);
+  const section = (title, id, items) => (items.length ? [el('h3', { text: `${title} (${items.length})` }), el('ul', { class: 'checks', id }, items)] : []);
+  $('#health-body').replaceChildren(
+    el('p', { class: h.portable ? '' : 'alert', text: h.portable ? 'Everything VibeKey needs is inside one folder. Copy or move it to another drive and it keeps working.' : 'Some apps point outside this folder and will not travel with it.' }),
+    ...section('Broken apps', 'health-broken', broken.map((a) => line(false, a.name === a.id ? a.id : `${a.name} (${h.appsDir}/${a.id})`, ...a.problems.map((p) => p.message)))),
+    ...section('Catalog entries that could not be read', 'health-catalogs', h.catalogErrors.map((e) => line(false, e))),
+    el('dl', { class: 'kv' }, facts.map(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })])),
+    el('ul', { class: 'checks', id: 'health-checks' }, h.checks.map((c) => line(c.ok, c.label, c.detail))),
     el('h3', { text: 'Catalogs' }),
-    ...(state.data?.catalogs ?? []).filter((c) => !c.user).map((c) =>
-      el('label', { class: 'catalog-row' }, el('input', { type: 'checkbox', checked: c.enabled, 'data-catalog': c.name, onchange: (e) => run(() => api('catalogs', { method: 'POST', body: { name: c.name, enabled: e.target.checked } })) }), `${c.title} (${c.count})`),
-    ),
-  ].filter(Boolean));
-  $('#dlg-health').showModal();
+    ...(state.data?.catalogs ?? [])
+      .filter((c) => !c.user)
+      .map((c) => {
+        const toggle = (e) => run(() => api('catalogs', { method: 'POST', body: { name: c.name, enabled: e.target.checked } }));
+        return el('label', { class: 'catalog-row' }, el('input', { type: 'checkbox', checked: c.enabled, 'data-catalog': c.name, onchange: toggle }), `${c.title} (${c.count})`);
+      }),
+  );
+  if (!$('#dlg-health').open) $('#dlg-health').showModal();
 }
 
 // ───────────── wiring ─────────────
 
 document.addEventListener('keydown', (e) => {
+  if (document.querySelector('dialog[open]')) return;
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '');
-  if (e.key === '/' && !typing && !document.querySelector('dialog[open]')) {
+  if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
     $('#search').focus();
     $('#search').select();
   } else if (e.key === 'Escape') {
-    if (document.activeElement === $('#search') && !document.querySelector('dialog[open]')) {
-      $('#search').value = '';
-      state.query = '';
+    if (document.activeElement === $('#search')) {
+      clearSearch();
       $('#search').blur();
       render();
-    }
-    if (state.openMenu) { state.openMenu = null; render(); }
+    } else if (state.app) toList();
   }
 });
-document.addEventListener('click', () => {
-  if (state.openMenu) { state.openMenu = null; render(); }
+$('#search').addEventListener('input', (e) => {
+  state.query = e.target.value;
+  if (state.app) toList(); // results are a list, so leave the app's page
+  else render();
 });
-$('#search').addEventListener('input', (e) => { state.query = e.target.value; render(); });
-$('#btn-check').addEventListener('click', checkUpdates);
-function syncThemeButton() {
-  const light = document.documentElement.dataset.theme === 'light';
-  $('#btn-theme').textContent = light ? 'Dark' : 'Light';
-  $('#btn-theme').setAttribute('aria-label', light ? 'Switch to dark theme' : 'Switch to light theme');
+window.addEventListener('hashchange', readAddress);
+new ResizeObserver(() => drawHero()).observe($('#hero'));
+
+function syncTheme() {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const label = `Switch to ${dark ? 'light' : 'dark'} theme`;
+  $('#btn-theme').replaceChildren(icon(dark ? 'sun' : 'moon'));
+  $('#btn-theme').setAttribute('aria-label', label);
+  $('#btn-theme').title = label;
+  drawHero();
 }
 $('#btn-theme').addEventListener('click', () => {
   const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
   document.documentElement.dataset.theme = next;
+  document.documentElement.dataset.picked = '1';
   try { localStorage.setItem('vibekey-theme', next); } catch { /* storage unavailable */ }
-  syncThemeButton();
+  syncTheme();
 });
-syncThemeButton();
-$('#btn-add').addEventListener('click', openAdd);
-$('#kit-install').addEventListener('click', installKit);
+document.addEventListener('themechange', syncTheme);
+syncTheme();
+
+$('#btn-check').addEventListener('click', checkUpdates);
+$('#btn-kit').addEventListener('click', () => go({ view: 'kit' }));
 $('#btn-health').addEventListener('click', openHealth);
+$('#log-clear').addEventListener('click', () => {
+  state.log = [];
+  renderLog();
+});
 $('#add-inspect').addEventListener('click', inspect);
 $('#add-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inspect(); } });
 $('#add-save').addEventListener('click', () => saveManifest(false));
@@ -571,9 +778,7 @@ for (const d of document.querySelectorAll('dialog')) {
 (async function init() {
   try {
     await refresh();
-    state.view = apps().some((a) => a.installed) ? 'installed' : 'discover';
-    render();
-    await loadHealthBadge();
+    readAddress();
   } catch (e) {
     toast(`Cannot reach VibeKey: ${e.message}`, true);
   }

@@ -128,6 +128,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       catalogs: engine.catalogSources,
       catalogErrors: engine.catalogErrors,
       lastCheckedAt: engine.lastCheckedAt ?? null,
+      // So a page opened (or reloaded) during an install can follow it.
+      jobs: [...jobs.values()].filter((j) => j.status === 'running'),
       root: engine.paths.root,
     };
   };
@@ -150,8 +152,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, { ok: true, app: 'vibekey' });
         case 'state':
           return send(res, 200, state());
-        case 'health':
-          return send(res, 200, await engine.health({ fresh: url.searchParams.has('fresh') }));
+        case 'health': {
+          const fresh = url.searchParams.has('fresh');
+          if (fresh) engine.reload(); // pick up catalog files edited by hand since the server started
+          return send(res, 200, await engine.health({ fresh }));
+        }
         case 'export':
           return send(res, 200, engine.exportProfile(), {
             'content-disposition': `attachment; filename="vibekey-profile-${new Date().toISOString().slice(0, 10)}.json"`,

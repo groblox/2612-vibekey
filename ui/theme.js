@@ -1,6 +1,18 @@
-// Runs before first paint so the remembered theme never flashes. Dark is the default.
-try {
-  if (localStorage.getItem('vibekey-theme') === 'light') document.documentElement.dataset.theme = 'light';
-} catch {
-  /* storage unavailable: stay dark */
-}
+// Runs before first paint so the page never flashes the wrong side. Follows the system until the
+// visitor picks one.
+(() => {
+  let saved = null;
+  try {
+    saved = localStorage.getItem('vibekey-theme');
+  } catch {
+    /* storage unavailable: follow the system */
+  }
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  const apply = () => (document.documentElement.dataset.theme = saved === 'light' || saved === 'dark' ? saved : dark.matches ? 'dark' : 'light');
+  apply();
+  dark.addEventListener('change', () => {
+    if (document.documentElement.dataset.picked) return;
+    apply();
+    document.dispatchEvent(new Event('themechange'));
+  });
+})();
