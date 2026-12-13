@@ -404,7 +404,8 @@ export class Engine {
       case 'github-release': {
         const rel = await this.github.getLatestRelease(m.repo, m.prerelease === true);
         if (!rel) throw new Error(`${m.repo} has no published releases`);
-        const match = matchAsset(rel.assets, m.asset.pattern, m.asset.exclude);
+        const build = m.asset.buildTagAsset ? await this.github.followBuildTag(m.repo, rel, m.asset.buildTagAsset) : rel;
+        const match = matchAsset(build.assets, m.asset.pattern, m.asset.exclude);
         if (!match.asset) throw new Error(match.error ?? 'asset not found');
         return {
           version: rel.tag_name,

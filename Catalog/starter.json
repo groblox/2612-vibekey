@@ -286,34 +286,28 @@
       }
     },
     {
-      "id": "unsloth",
-      "name": "Unsloth Studio",
-      "description": "Run and fine-tune AI models on your own computer, in a browser tab. Everything it installs stays in this folder. Needs about 10 GB free.",
+      "id": "llama-cpp",
+      "name": "llama.cpp",
+      "description": "Chat with AI models on your own computer, in a browser tab. Uses the graphics card if there is one. The program is small; models are separate.",
       "category": "AI & Dev",
-      "type": "github-installer",
-      "repo": "unslothai/unsloth",
-      "script": "install.ps1",
-      "env": {
-        "UNSLOTH_HOME": "{home}",
-        "UNSLOTH_STUDIO_HOME": "{home}/studio",
-        "UNSLOTH_STUDIO_DOCUMENTS_HOME": "{data}/documents",
-        "HF_HOME": "{data}/huggingface",
-        "TORCHINDUCTOR_CACHE_DIR": "{home}/studio/cache/torchinductor",
-        "UNSLOTH_SKIP_AUTOSTART": "1",
-        "UNSLOTH_ISOLATE_UV_CACHE": "1"
-      },
-      "runtime": ["studio/unsloth_studio", "studio/cache", "studio/bin", "studio/python", "studio/uv", "studio/mxc-runtime", "llama.cpp", "whisper.cpp", "audio.cpp", "node", "_profile/AppData/Local/npm-cache", "_profile/.cache"],
-      "venv": "studio/unsloth_studio",
-      "launch": { "kind": "exe", "path": "studio/unsloth_studio/Scripts/python.exe", "args": ["-I", "-m", "unsloth_cli", "studio", "-p", "8898"], "openUrl": "http://127.0.0.1:8898", "console": true },
-      "homepage": "https://unsloth.ai",
-      "license": "Apache-2.0 / AGPL-3.0",
-      "tags": ["llm", "ai", "offline", "training", "power-kit"],
-      "offlineNote": "Open it once while online and download the models you want to keep.",
+      "type": "github-release",
+      "repo": "ggml-org/llama.cpp",
+      "asset": { "pattern": "llama-*-bin-win-vulkan-x64.zip", "buildTagAsset": "nightly-tag.txt" },
+      "env": { "LLAMA_CACHE": "{data}/cache" },
+      "launch": { "kind": "exe", "path": "**/llama-server.exe", "args": ["--models-dir", ".", "--host", "127.0.0.1", "--port", "8792"], "openUrl": "http://127.0.0.1:8792", "console": true, "workdir": "data" },
+      "homepage": "https://github.com/ggml-org/llama.cpp",
+      "license": "MIT",
+      "tags": ["llm", "ai", "offline", "chat", "power-kit"],
+      "offlineNote": "Save a .gguf model into Data/llama-cpp/ while online, then launch (relaunch after adding more). Your browser keeps the chat history, not this drive.",
       "platforms": {
         "win32": {},
         "darwin-arm64": {
-          "script": "install.sh",
-          "launch": { "kind": "exe", "path": "studio/unsloth_studio/bin/python", "args": ["-I", "-m", "unsloth_cli", "studio", "-p", "8898"], "openUrl": "http://127.0.0.1:8898", "console": true }
+          "asset": { "pattern": "llama-*-bin-macos-arm64.tar.gz", "buildTagAsset": "nightly-tag.txt" },
+          "launch": { "kind": "exe", "path": "**/llama-server", "args": ["--models-dir", ".", "--host", "127.0.0.1", "--port", "8792"], "openUrl": "http://127.0.0.1:8792", "console": true, "workdir": "data" }
+        },
+        "darwin-x64": {
+          "asset": { "pattern": "llama-*-bin-macos-x64.tar.gz", "buildTagAsset": "nightly-tag.txt" },
+          "launch": { "kind": "exe", "path": "**/llama-server", "args": ["--models-dir", ".", "--host", "127.0.0.1", "--port", "8792"], "openUrl": "http://127.0.0.1:8792", "console": true, "workdir": "data" }
         }
       }
     },

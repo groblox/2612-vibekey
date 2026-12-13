@@ -54,7 +54,7 @@ Install these **while you still have internet and power** — on each OS you pla
 | Books and manuals | calibre |
 | Search a pile of PDFs | dnGrep (Windows) · ripgrep-all (macOS) |
 | Damaged or formatted drives | PhotoRec, TestDisk |
-| Local AI | Unsloth Studio |
+| Local AI | llama.cpp |
 | Network | Trippy, gping, Angry IP Scanner |
 | Microcontrollers | Arduino IDE, esptool |
 | Off-grid radio | Meshtastic Web, MeshCore Open, MeshCore CLI |
@@ -63,7 +63,7 @@ Install these **while you still have internet and power** — on each OS you pla
 Some need one more step before they work offline:
 
 - **ripgrep-all** reads PDFs with `pdftotext`: `brew install poppler`.
-- **Unsloth Studio** needs a model downloaded before it is useful offline. See below.
+- **llama.cpp** needs a model downloaded before it is any use. See below.
 - **Arduino IDE** stores board packages and libraries in your user folder, not on the drive.
 - **MeshCore CLI** (and GPStitch) need [`uv`](https://docs.astral.sh/uv/); launch once so it can fetch Python packages.
 - **Angry IP Scanner** on Windows needs Java.
@@ -81,24 +81,13 @@ VibeKey uses Kiwix's server rather than its desktop reader because the reader ca
 
 Use **PhotoRec** first to copy files off; it only reads the damaged drive. Save them to a **different** drive. **TestDisk** repairs partitions and boot sectors, which writes to the disk, so run it after you have what you can. Both ask for administrator rights on Windows; on a Mac they offer `sudo`, and Apple Silicon needs Rosetta. A drive that clicks or drops out is failing physically: stop and get it imaged or professionally recovered.
 
-### Unsloth, contained
+### Local AI
 
-VibeKey runs Unsloth's official installer for the latest release, with everything the installer and Studio would normally put in your user profile redirected into the VibeKey folder:
+Save one or more `.gguf` model files into `Data/llama-cpp/` while you are online ([models on Hugging Face](https://huggingface.co/models?library=gguf)), then press **Launch**. llama.cpp opens a chat page at `http://127.0.0.1:8792` and lets you pick a model there. After adding a file, close the server window and launch again.
 
-| What | Where |
-|---|---|
-| Python, PyTorch, llama.cpp, caches, chats, outputs | `Data/unsloth/home/` (`home-mac/` on a Mac) |
-| Downloaded models | `Data/unsloth/huggingface/` |
-| Studio projects | `Data/unsloth/documents/` |
-| Install log | `Data/unsloth/install.log` |
-
-- It takes about 7 GB, so have 10 GB free, plus room for models. Studio opens at `http://127.0.0.1:8898` with a terminal window; close that window to stop it.
-- An Unsloth you already have on the computer is not read or changed. Your own `HF_HOME` and `UNSLOTH_*` settings are ignored; add an existing model folder inside Studio if you want it.
-- Programs installed under your user profile (including `winget`) are hidden from the installer, so it brings its own `uv` and Python. It will not install anything onto the computer; if Windows lacks the Visual C++ runtime it tells you instead.
-- On Windows the installer can record a few per-user registry values (`TORCHINDUCTOR_CACHE_DIR`, `CUDA_PATH`, `HKCU\Software\Unsloth`). VibeKey puts them back as they were afterwards.
-- The install is tied to the computer's GPU type. On a machine with a different GPU, choose **Update** (after an uninstall and install if the release has not changed).
-- Uninstall deletes the software and keeps your chats, projects and models.
-- If you sign in to Hugging Face inside Studio, the token is saved on the drive.
+- A model has to fit in memory. A file of a few GB suits most computers; a graphics card with enough memory makes it much faster.
+- The Windows build uses Vulkan, so it works with NVIDIA, AMD and Intel graphics, or the processor alone.
+- Your browser keeps the chat history, so it does not travel with the drive.
 
 ## Folder layout
 
@@ -152,6 +141,7 @@ Five portable package types (validated by `src/core/manifest.ts`; see `Catalog/*
 { "id": "ripgrep", "name": "ripgrep", "description": "…", "category": "AI & Dev",
   "type": "github-release", "repo": "BurntSushi/ripgrep",
   "asset": { "pattern": "ripgrep-*-x86_64-pc-windows-msvc.zip" },   // glob; must match exactly ONE asset
+  // "asset": { …, "buildTagAsset": "nightly-tag.txt" }              // stable release that only names its build
   "launch": { "kind": "exe", "path": "**/rg.exe", "args": ["--version"], "console": true } }
 
 // download: a build published outside GitHub. Version and checksum are pinned; edit them to move to a new one.
@@ -163,7 +153,7 @@ Five portable package types (validated by `src/core/manifest.ts`; see `Catalog/*
   "setup": [{ "command": "npm", "args": ["install"] }],
   "launch": { "kind": "command", "command": "npm", "args": ["run", "dev"], "openUrl": "http://localhost:5173" } }
 
-// github-installer: run a vendor's install script contained, into Data/<id>/home (see "Unsloth, contained")
+// github-installer: run a vendor's install script contained, into Data/<id>/home (its profile, temp and caches stay there too)
 { "id": "tool", "type": "github-installer", "repo": "me/tool", "script": "install.ps1",      // .ps1 or .sh, fetched at the latest release tag
   "env": { "TOOL_HOME": "{home}" },                                                          // {home} {app} {data} {root}
   "runtime": ["venv"],                                                                        // deleted on uninstall; the rest of home is kept
@@ -209,7 +199,7 @@ Launch kinds: `exe` (glob resolved inside the app folder; `console: true` opens 
 npm run typecheck && npm run build && npm test   # = npm run check
 npm run test:live                                # read-only checks of the starter catalog against the real GitHub API
 npm run test:install                             # really install every entry for this OS (~1 GB, temp folder)
-npm run test:install -- unsloth                  # Unsloth is only installed when named (~7 GB)
+npm run test:install -- kiwix llama-cpp          # only the named tools
 ```
 
 Tests mock the GitHub HTTP API with a local server and use temporary `VIBEKEY_ROOT` folders; the Playwright smoke test (`tests/e2e`) drives the real UI in headless Chromium (`npx playwright install chromium` once).

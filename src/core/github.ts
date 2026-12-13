@@ -216,6 +216,18 @@ export class GithubClient {
     }
   }
 
+  /** Some projects publish stable releases that only name, in a small text asset, the build holding the downloads. */
+  async followBuildTag(repo: string, release: GhRelease, pointer: string): Promise<GhRelease> {
+    const file = release.assets.find((a) => a.name === pointer);
+    if (!file) throw new GithubError(`${repo} ${release.tag_name} has no ${pointer} naming its build`, 404);
+    const url = file.browser_download_url;
+    const res = await this.fetchImpl(url, { headers: await this.headers(url), redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw await this.errorFor(res, url);
+    const tag = (await res.text()).trim();
+    if (!/^[A-Za-z0-9._-]{1,100}$/.test(tag)) throw new GithubError(`${repo} ${release.tag_name}: ${pointer} does not hold a release tag`, 422);
+    return this.getJson<GhRelease>(`/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`);
+  }
+
   async getCommitSha(repo: string, ref: string): Promise<string> {
     const c = await this.getJson<{ sha: string }>(`/repos/${repo}/commits/${encodeURIComponent(ref)}`);
     return c.sha;

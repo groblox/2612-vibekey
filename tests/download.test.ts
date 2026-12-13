@@ -114,6 +114,40 @@ describe('download packages', () => {
   });
 });
 
+describe('releases that point at a build', () => {
+  const llama = {
+    id: 'llama',
+    name: 'Llama',
+    description: 'Stable releases name their build',
+    category: 'AI & Dev',
+    type: 'github-release',
+    repo: 'acme/llama',
+    asset: { pattern: 'llama-*-win.zip', buildTagAsset: 'nightly-tag.txt' },
+    launch: { kind: 'exe', path: 'tool.exe' },
+  };
+  const pointer = (tag: string) => ({ name: 'nightly-tag.txt', data: Buffer.from(`${tag}\n`) });
+
+  it('installs from the named build and reports the stable version', async () => {
+    mock.add({
+      full_name: 'acme/llama',
+      releases: [
+        { tag: 'b9', prerelease: true, assets: [{ name: 'llama-b9-win.zip', data: zip2 }] },
+        { tag: 'v1.0', assets: [pointer('b7')] },
+        { tag: 'b7', prerelease: true, assets: [{ name: 'llama-b7-win.zip', data: zip }] },
+      ],
+    });
+    const engine = makeEngine(makeRoot([llama]), mock);
+    await engine.install('llama');
+    expect(engine.getInstalled('llama')).toMatchObject({ version: 'v1.0', source: { assetName: 'llama-b7-win.zip' } });
+    expect(await engine.checkUpdates()).toMatchObject([{ id: 'llama', available: false }]);
+  });
+
+  it('refuses a pointer that is not a plain tag', async () => {
+    mock.add({ full_name: 'acme/llama', releases: [{ tag: 'v1.0', assets: [pointer('../../other/repo')] }] });
+    await expect(makeEngine(makeRoot([llama]), mock).install('llama')).rejects.toThrow(/does not hold a release tag/);
+  });
+});
+
 describe('launch', () => {
   it('passes the manifest env and filled-in arguments to the program', async () => {
     const m = download({ env: { TOOL_CONFIG: '{data}/config' }, launch: { kind: 'exe', path: 'tool.exe', args: ['--library={data}/library'] } });

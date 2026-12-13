@@ -135,6 +135,11 @@ export class MockGithub {
       const latest = stable[0];
       return latest ? this.json(req, res, this.releaseJson(repo, latest)) : send404();
     }
+    const tagged = /^releases\/tags\/(.+)$/.exec(rest);
+    if (tagged) {
+      const r = (repo.releases ?? []).find((x) => x.tag === decodeURIComponent(tagged[1]!));
+      return r ? this.json(req, res, this.releaseJson(repo, r)) : send404();
+    }
     if (rest === 'releases') return this.json(req, res, (repo.releases ?? []).map((r) => this.releaseJson(repo, r)));
     const commit = /^commits\/(.+)$/.exec(rest);
     if (commit) {

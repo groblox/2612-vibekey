@@ -60,7 +60,8 @@ describe('starter catalog vs. live GitHub API', () => {
           return;
         }
         if (m.type !== 'github-release') return;
-        const r = matchAsset(release!.assets, m.asset.pattern, m.asset.exclude);
+        const build = m.asset.buildTagAsset ? await gh.followBuildTag(m.repo, release!, m.asset.buildTagAsset) : release!;
+        const r = matchAsset(build.assets, m.asset.pattern, m.asset.exclude);
         expect(r.error).toBeUndefined();
         expect(r.matches).toHaveLength(1);
         expect(r.asset!.size).toBeGreaterThan(100_000);

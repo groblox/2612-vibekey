@@ -51,7 +51,8 @@ export type PlatformVariant = Partial<Record<(typeof VARIANT_FIELDS)[number], un
 export interface GithubReleaseManifest extends BaseManifest {
   type: 'github-release';
   repo: string;
-  asset: { pattern: string; exclude?: string[]; saveAs?: string };
+  /** `buildTagAsset` names a text asset of the release holding the tag of the build whose assets to use. */
+  asset: { pattern: string; exclude?: string[]; saveAs?: string; buildTagAsset?: string };
   prerelease?: boolean;
   sha256?: string;
   stripTopLevel?: boolean;
@@ -342,7 +343,9 @@ export function validateManifest(input: unknown): ValidationResult {
             errors.push((e as Error).message);
           }
         }
-        spec = { pattern: asset.pattern, ...(exclude ? { exclude } : {}), ...(saveAs ? { saveAs } : {}) };
+        const pointer = asset.buildTagAsset;
+        if (pointer !== undefined && (typeof pointer !== 'string' || !/^[A-Za-z0-9._-]{1,100}$/.test(pointer))) errors.push('asset.buildTagAsset: must be an asset file name');
+        spec = { pattern: asset.pattern, ...(exclude ? { exclude } : {}), ...(saveAs ? { saveAs } : {}), ...(typeof pointer === 'string' ? { buildTagAsset: pointer } : {}) };
       }
       if (input.sha256 !== undefined && (typeof input.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(input.sha256))) errors.push('sha256: must be 64 hex chars');
       if (input.prerelease !== undefined && typeof input.prerelease !== 'boolean') errors.push('prerelease: must be boolean');
