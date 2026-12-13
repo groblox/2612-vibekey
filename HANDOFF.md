@@ -1,6 +1,6 @@
 # Handoff
 
-State of VibeKey as of **2026-12-13**, with pull requests #13, #17, #18, #19, #21, #24 and Picture ID stacked on each other and not yet merged. For whoever picks this up next, person or coding agent.
+State of VibeKey as of **2026-12-13**, with version 1.0.0 released and Picture ID, the cheaper CI and Maps waiting in pull requests. For whoever picks this up next, person or coding agent.
 
 ## Start here
 
@@ -17,7 +17,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 
 ## Where things stand
 
-- `main` ends at PR #11. Merge the open pull requests in order, oldest first; each is based on the one before.
+- `main` ends at PR #24 and is what the v1.0.0 release holds. Open: #25 (Picture ID), #26 (CI only by hand), then Maps, which contains both.
 - Catalogs: 32 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
 - The repository is private.
 
@@ -35,7 +35,9 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | Voice to text, `models` in manifests | #19 |
 | One program file for Windows and one for macOS | #21 |
 | Convert files; ImageMagick, Pandoc, LibreOffice; `.7z` and `.tar.xz` packages | #24 |
-| Picture ID: names, questions, "show where" | closes #23 |
+| Picture ID: names, questions, "show where" | #25 |
+| CI runs only for releases and by hand | #26 |
+| Maps page; phone apps recognised in Add from GitHub | closes #27 |
 
 ## Decisions, and why
 
@@ -46,6 +48,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | llama.cpp, Vulkan build on Windows | One small download for any GPU or the CPU; the CUDA builds are several times larger |
 | `buildTagAsset` | llama.cpp's stable releases hold only the tag of a build; the builds themselves are pre-releases that change many times a day |
 | Kiwix's server, not Kiwix Desktop | Desktop 2.5.1 cannot display current map files ("requires Fetch API") |
+| Maps from Kiwix, not MAPS.ME or Organic Maps | Those are phone apps: MAPS.ME's repository (`mapsme/omim`) is source code last changed in 2022, and Organic Maps publishes only an Android file. Kiwix has ready files and a program we already install. Its weak points: no US states, no addresses, no directions |
 | calibre from its MSI via `msiexec /a` | Its portable installer rejects paths as long as ours; an administrative install registers nothing |
 | `download` type | Kiwix tools and TestDisk are not on GitHub releases |
 | Personal tools in `mine.json` | One repository is private; CI and the live test skip them |
@@ -96,7 +99,7 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 
 ## What has been verified
 
-**Automated:** 363 tests pass with 3 skipped on the development PC. The live test (91 checks) passed. CI passed in full for #24: the tests on three systems, and on Windows and both kinds of Mac a real install of every public tool and over 100 real conversions each.
+**Automated:** 373 tests pass with 3 skipped on the development PC. The live test (91 checks) passed. CI passed in full for #24: the tests on three systems, and on Windows and both kinds of Mac a real install of every public tool and over 100 real conversions each.
 
 **CI did not run for Picture ID (#25).** GitHub refused to start the jobs because of a payment problem or spending limit on the account. Its tests and its real install, download included, passed on the development PC only. Run the checks again before merging.
 
@@ -104,6 +107,7 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 
 - Kiwix: a real country map displayed, with no requests to other hosts.
 - llama.cpp: installed, launched and answered a chat request with a tiny test model; its device list showed the graphics card.
+- Maps: a fresh folder, Kiwix installed on the way, the Andorra map (125 MB) stopped, continued after a reload, opened and searched. Larger maps were not downloaded.
 - calibre, TestDisk, QPhotoRec, Jardin, thermal printer status: started. Jardin's page rendered.
 - Voice to text: a fresh install from the launcher, reuse of a model placed in a Hugging Face cache, an MP3, an MKV, a simulated microphone, stopping, copying and subtitles.
 - Convert files: 119 conversions, every format offered for 16 kinds of sample, and an iPhone-type HEIC picture. Each result was recognised by its first bytes; a handful were opened and read.
@@ -114,7 +118,8 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 
 **Never verified:**
 
-- Picture ID on any Mac.
+- Picture ID and Maps on any Mac.
+- A map above 4 GB, and the warning for FAT32 drives.
 - Anything on a Mac by a person. CI checks installation, not use.
 - Recovering files or repairing a partition.
 - Printing on paper through VibeKey's copy of the printer tool.
@@ -138,7 +143,8 @@ Roughly in order of how much they would hurt.
 
 ## Possible next steps
 
-- Release: after merging, push a tag such as `v1.0.0`. CI builds and tests both programs and attaches them to a GitHub release.
+- Release: after merging, push a tag such as `v1.1.0`. CI builds and tests both programs and attaches them to a GitHub release.
+- Maps of single US states or of a drawn rectangle: `pmtiles extract` can cut them out of the daily Protomaps build, but VibeKey would then need its own map viewer.
 - A species model behind Picture ID for plants and animals.
 - Delete or keep the `github-installer` code.
 - Run the offline rehearsal in the README on the real drive, on Windows and on a Mac.

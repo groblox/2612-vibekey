@@ -2,7 +2,7 @@ import { matchAsset } from './glob.js';
 import { GithubError, parseRepoInput, type GhAsset, type GhRelease, type GhRepo, type GithubClient } from './github.js';
 import { validateManifest, type Category, type LaunchSpec, type PackageManifest } from './manifest.js';
 
-export type DetectionKind = 'github-release' | 'static-web' | 'node' | 'python' | 'generic';
+export type DetectionKind = 'github-release' | 'static-web' | 'node' | 'python' | 'phone-app' | 'generic';
 
 export interface InspectResult {
   repo: { fullName: string; description: string | null; license: string | null; stars?: number; defaultBranch: string; archived: boolean; url: string; latestRelease: string | null };
@@ -137,6 +137,11 @@ async function detectRepoKind(gh: GithubClient, repo: string): Promise<{ kind: D
   }
   if (names.has('index.html')) {
     return { kind: 'static-web', reason: 'index.html at repo root (static web app)', launch: { kind: 'static', path: 'index.html' }, notes };
+  }
+  const folders = new Set(entries.filter((e) => e.type === 'dir').map((e) => e.name.toLowerCase()));
+  if (['android', 'ios', 'iphone'].some((d) => folders.has(d))) {
+    notes.push('It holds nothing that runs on a computer, so there is nothing to install. Saving it only adds a link to its page.');
+    return { kind: 'phone-app', reason: 'the source code of a phone app', launch: { kind: 'url', url: `https://github.com/${repo}` }, notes };
   }
   notes.push('No runnable entry point detected — the launch action opens the repository page');
   return { kind: 'generic', reason: 'no release assets or recognised app layout', launch: { kind: 'url', url: `https://github.com/${repo}` }, notes };

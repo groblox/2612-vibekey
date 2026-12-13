@@ -25,6 +25,7 @@ The server and the CLI are thin front ends over one `Engine`. All state is files
 | `core/models.ts` | Large model files: finding copies on the computer, checking and listing them |
 | `core/voice.ts` | Speech to text |
 | `core/picture.ts` | What is in a picture |
+| `core/maps.ts` | Offline maps: the list, resumable downloads, showing them |
 | `core/viewapp.ts` | Shared by `voice.ts` and `picture.ts`: is the package behind a page complete, and where its files go |
 | `core/convert.ts` | Files into other formats: which tool does what, and running it |
 | `core/paths.ts` | Root detection, folder layout, path safety |
@@ -131,6 +132,15 @@ Ports: launcher 4490; isolated static apps 4600–4899 (stable per app, so brows
 - The page sends a JPEG of at most 1024 dots across for a name and 1600 for a question, since time grows with size. Kinds the browser cannot read go through `convert.ts` first.
 - "Show where" asks for boxes as JSON, in steps of a thousandth of the picture. `parseBoxes` also copes with an answer that was cut off.
 
+## Maps
+
+`maps.ts` reads the folder listing at `download.kiwix.org/zim/maps/`, keeps the newest file per place, and stores the listing in `Data/.vibekey/cache/maps.json` for twelve hours and for when there is no internet. File names from the listing and from requests must match one strict pattern.
+
+- A download goes to `<file>.zim.part` and continues with a `Range` request. A broken connection is tried again up to five times in a row without progress; stopping keeps the part. The SHA-256 published beside the file is fetched first and compared at the end, then the file gets its real name. Older editions of the place are deleted after that.
+- **Open** runs its own `kiwix-serve` with only the maps, on a free port, without a window. It is started again on the same port when there is a new map, and ended before a map is deleted or Kiwix is changed. `--attachToProcess` ends it if VibeKey is killed.
+- Once a map was opened, the packaged program does not end with its window, as with web apps: the map may still be in use in the browser.
+- The Kiwix entry of the catalog is separate and serves everything in `Data/kiwix/` on port 8791.
+
 ## Convert files
 
 `convert.ts` holds one table, `RULES`: from these formats, to those, by these steps. Each step is a tool from the catalog (ImageMagick, FFmpeg, Pandoc, LibreOffice, calibre) or of the system (`tar`, macOS's `sips`). The first rule whose tools are installed is used; otherwise the first one this system could install, and its missing tools are reported as `needs`. To support a format, add it there and to `scripts/smoke-convert.mjs`, which makes a sample of each kind and converts it to everything offered.
@@ -165,10 +175,13 @@ Served by `server.ts`. Every `POST` needs the header `X-VibeKey: 1`.
 | GET | `/api/picture` | Is Picture ID ready, and what a set-up would use |
 | POST | `/api/picture` | The body is a JPEG or PNG. `?ask=` or `?find=` for more than its name. Starts a job with an `answer` |
 | POST | `/api/picture-read?name=` | Any picture in, JPEG or PNG out |
+| GET | `/api/maps` | Places, maps here, parts of maps, free space, and the running download. `?fresh` fetches the list again |
+| POST | `/api/map-get/<place>` | Download or continue. Starts a job |
+| POST | `/api/map-open/<file>`, `/api/map-delete/<file>` | |
 | GET, POST | `/api/convert` | The table of formats; or `?name=&to=` with the file as the body, which starts a job with `made` |
 | GET | `/api/converted/<name>` | Download a result |
 | POST | `/api/open-converted` | Show the results folder |
-| POST | `/api/stop/<job>` | Stop a transcription, conversion or answer |
+| POST | `/api/stop/<job>` | Stop a transcription, conversion, answer or map |
 
 Jobs are held in memory, the newest 100.
 
@@ -193,6 +206,7 @@ No framework and no build step.
 | `halftone.js` | Draws those emoji as the dotted picture on a canvas, once per page, size and theme |
 | `dom.js` | Helpers shared by the pages |
 | `convert.js` | The Convert files page |
+| `maps.js` | The Maps page |
 | `picture.js` | The Picture ID page |
 | `voice.js` | Recording, decoding to WAV, paragraphs and subtitles for the Voice to text page |
 | `theme.js` | Sets light or dark before the first paint. Follows the system until a choice is stored in the browser |

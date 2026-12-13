@@ -158,7 +158,7 @@ export class MockGithub {
     if (contents) {
       const p = decodeURIComponent(contents[1]!);
       const files = repo.files ?? {};
-      if (p === '') return this.json(req, res, Object.keys(files).map((n) => ({ name: n, path: n, type: n.endsWith('/') ? 'dir' : 'file' })));
+      if (p === '') return this.json(req, res, Object.keys(files).map((n) => ({ name: n.replace(/\/$/, ''), path: n, type: n.endsWith('/') ? 'dir' : 'file' })));
       if (p in files && String(req.headers.accept).includes('raw')) {
         res.writeHead(200, { 'content-type': 'application/vnd.github.raw' });
         res.end(files[p]);

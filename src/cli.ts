@@ -10,6 +10,7 @@ import { launchApp, openFolder, browserCommand } from './core/launch.js';
 import { detectRoot } from './core/paths.js';
 import { serveIsolated } from './core/staticserve.js';
 import { defaultSpawner } from './core/proc.js';
+import { Maps } from './core/maps.js';
 import { Pictures } from './core/picture.js';
 import { transcribe } from './core/voice.js';
 import { startServer } from './server/server.js';
@@ -37,6 +38,7 @@ Usage: vibekey [--root <dir>] <command> [options]
   transcribe <file> [--json]      turn a recording into text (--json adds times)
   identify <picture> [--ask <question> | --find <thing>] [--json]
                                   say what is in a picture, answer a question, or find something
+  maps [<place>] [--json]         list the offline maps, or download one; \`maps open <place>\` shows it
   convert <file…> --to <format> [--out <folder>]
                                   the result goes beside the file unless --out is given
   add-github <owner/repo|url> [--save] [--install] [--json]
@@ -309,6 +311,33 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
         }
         return 0;
       }
+      case 'maps': {
+        const maps = new Maps(engine);
+        const open = rest[0] === 'open';
+        const wanted = (open ? rest.slice(1) : rest).join(' ').toLowerCase();
+        const s = await maps.status();
+        if (open) {
+          const m = s.maps.find((x) => [x.id, x.name.toLowerCase(), x.file].includes(wanted));
+          if (!m) throw new Error(s.maps.length ? `Choose one of: ${s.maps.map((x) => x.id).join(', ')}` : 'No maps are downloaded yet. Get one with `vibekey maps <place>`.');
+          const url = await maps.open(m.file);
+          openUi(url, false);
+          io.out(`${m.name} is at ${url}\nPress Ctrl+C to stop.`);
+          await new Promise<void>((resolve) => process.once('SIGINT', () => resolve()));
+          await maps.close();
+          return 0;
+        }
+        if (!wanted) {
+          if (s.error) io.err(s.error);
+          if (json) io.out(JSON.stringify(s, null, 2));
+          else table([['PLACE', 'NAME', 'SIZE', 'HERE'], ...s.places.map((p) => [p.id, p.name, fmtBytes(p.size), s.maps.some((m) => m.id === p.id) ? 'yes' : ''])], io);
+          return s.error && !s.places.length ? 1 : 0;
+        }
+        const place = s.places.find((p) => p.id === wanted || p.name.toLowerCase() === wanted);
+        if (!place) throw new Error(s.error ?? `No map called "${wanted}". \`vibekey maps\` lists them.`);
+        const got = await maps.get(place.id, { onProgress: progressPrinter(io, place.id) });
+        io.out(`${got.name} is ready: ${path.join(maps.dir, got.file)}`);
+        return 0;
+      }
       case 'convert': {
         const c = new Converter(engine);
         const to = String(v.to ?? '').toLowerCase().replace(/^\./, '');
@@ -345,6 +374,7 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
         if (v.save || v.install) {
           const m = engine.addManifest(r.manifest);
           io.out(`Saved Catalog/user/${m.id}.json`);
+          if (v.install && r.detection.kind === 'phone-app') throw new Error(`${r.repo.fullName} is a phone app and cannot be installed on a computer.`);
           if (v.install) io.out((await engine.install(m.id, progressPrinter(io, m.id))).message);
         } else if (!json) io.out('\n(not saved — add --save to add it to your catalog, or --install to also install it)');
         return 0;

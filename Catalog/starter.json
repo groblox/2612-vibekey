@@ -547,7 +547,7 @@
       "homepage": "https://kiwix.org",
       "license": "GPL-3.0",
       "tags": ["maps", "offline", "wikipedia", "power-kit"],
-      "offlineNote": "Download maps first (maps_en_* at download.kiwix.org/zim/maps/) into Data/kiwix/. After adding files, close the server window and launch again.",
+      "offlineNote": "Get maps on the Maps page. Wikipedia and other .zim files go into Data/kiwix/; after adding files, close the server window and launch again.",
       "platforms": {
         "win32": {},
         "darwin-arm64": {
