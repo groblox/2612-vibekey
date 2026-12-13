@@ -125,6 +125,43 @@ describe('vibekey CLI', () => {
     expect((await cli(r, 'list', '--installed')).out).toMatch(/site/);
   });
 
+  it('health exits 1, names every broken app and writes nothing', async () => {
+    const r = root();
+    await cli(r, 'install', 'tool');
+    const healthy = await cli(r, 'health');
+    expect(healthy.code).toBe(0);
+    expect(healthy.out).toMatch(/Apps:\s+1 checked, 0 broken/);
+
+    fs.rmSync(path.join(r, 'Apps', 'tool', 'tool.exe'));
+    fs.mkdirSync(path.join(r, 'Apps', 'stray'));
+    // things a normal engine start would tidy up or create
+    const stale = path.join(r, 'Apps', '.staging', 'stale');
+    fs.mkdirSync(stale, { recursive: true });
+    const old = new Date(Date.now() - 3 * 3600_000);
+    fs.utimesSync(stale, old, old);
+    fs.rmSync(path.join(r, 'Data'), { recursive: true, force: true });
+
+    const res = await cli(r, 'health');
+    expect(res.code).toBe(1);
+    expect(res.out).toMatch(/Apps:\s+2 checked, 2 broken/);
+    expect(res.out).toContain('[!!] stray — .vibekey.json is missing');
+    expect(res.out).toContain('[!!] tool — launch target "tool.exe" is missing');
+
+    const j = await cli(r, 'health', '--json');
+    expect(j.code).toBe(1);
+    expect(JSON.parse(j.out)).toMatchObject({
+      healthy: false,
+      apps: [
+        { id: 'stray', name: 'stray', ok: false, problems: [{ kind: 'state' }] },
+        { id: 'tool', name: 'Tool', ok: false, problems: [{ kind: 'launch-target' }] },
+      ],
+    });
+
+    expect(fs.existsSync(stale)).toBe(true);
+    expect(fs.existsSync(path.join(r, 'Data'))).toBe(false);
+    expect(fs.readdirSync(path.join(r, 'Apps', 'stray'))).toEqual([]);
+  });
+
   it('pin/unpin, catalog toggles, health, export/import', async () => {
     const r = root();
     expect((await cli(r, 'pin', 'tool')).out).toContain('Pinned tool');

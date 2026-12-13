@@ -62,8 +62,10 @@ vibekey launch <id>            vibekey open <id>              (open folder)
 vibekey add-github <owner/repo|url> [--save] [--install] [--json]
 vibekey pin <id> | unpin <id>  vibekey catalog list | enable <name> | disable <name>
 vibekey export [file]          vibekey import <file> [--install]
-vibekey health [--json]
+vibekey health [--json]        read-only; portability + per-app checks
 ```
+
+`health` flags a missing launch target or reference folder, a `persist` path that leaves the app folder, and any folder under `Apps/` whose `.vibekey.json` is missing or invalid. It never repairs, writes or touches the network, and exits `1` if something is broken. The same list appears in the UI's Portable health panel.
 
 Global: `--root <dir>`. Exit codes: `0` ok, `1` failure (including unresolved entries in `check-updates`), `2` usage error.
 

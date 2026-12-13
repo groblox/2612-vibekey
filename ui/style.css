@@ -210,10 +210,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
 .checks { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
-.checks li { display: grid; grid-template-columns: 18px 1fr; gap: 8px; }
+.checks li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
 .checks .mark { font-weight: 700; color: var(--accent); }
 .checks .mark.bad { color: var(--warn); }
 .checks small { display: block; color: var(--muted); }
+#health-broken { margin-bottom: 16px; }
 .catalog-row { display: flex; align-items: center; gap: 8px; }
 .sizebar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
 .sizebar i:nth-child(1) { background: var(--accent); }

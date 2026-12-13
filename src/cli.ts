@@ -35,7 +35,7 @@ Usage: vibekey [--root <dir>] <command> [options]
   pin <id> | unpin <id>
   catalog list | enable <name> | disable <name>
   export [file] | import <file> [--install]
-  health [--json]                 portable-state report
+  health [--json]                 portable-state and per-app report (read-only; exit 1 on problems)
 
 Environment: VIBEKEY_ROOT, GITHUB_TOKEN / GH_TOKEN (or \`gh auth login\`) to avoid API rate limits.
 `;
@@ -127,7 +127,7 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
     return cmd || v.help ? 0 : 2;
   }
 
-  const engine = new Engine({ root: detectRoot({ root: v.root, env }), env });
+  const engine = new Engine({ root: detectRoot({ root: v.root, env }), env, readOnly: cmd === 'health' });
   const json = v.json === true;
   const need = (what: string): string[] => {
     if (rest.length === 0) throw new Error(`Usage: vibekey ${cmd} <${what}>`);
@@ -297,8 +297,13 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
           io.out(`Footprint: ${fmtBytes(h.bytes.total)} (apps ${fmtBytes(h.bytes.apps)}, data ${fmtBytes(h.bytes.data)}, rollback ${fmtBytes(h.bytes.rollback)})`);
           io.out(`Portable:  ${h.portable ? 'YES — self-contained' : 'NO — see warnings'}`);
           for (const c of h.checks) io.out(`  [${c.ok ? 'ok' : '!!'}] ${c.label} — ${c.detail}`);
+          const broken = h.apps.filter((a) => !a.ok);
+          io.out(`Apps:      ${h.apps.length} checked, ${broken.length} broken`);
+          for (const a of broken) {
+            for (const p of a.problems) io.out(`  [!!] ${a.id} — ${p.message}`);
+          }
         }
-        return h.portable ? 0 : 1;
+        return h.portable && h.healthy ? 0 : 1;
       }
       default:
         io.err(`Unknown command "${cmd}".`);

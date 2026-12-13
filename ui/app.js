@@ -435,8 +435,8 @@ async function saveManifest(install) {
 async function loadHealthBadge() {
   try {
     const h = await api('health');
-    $('#health-dot').className = `health-dot ${h.portable ? 'ok' : 'bad'}`;
-    $('#health-label').textContent = h.portable ? 'Portable · self-contained' : 'Portable · needs attention';
+    $('#health-dot').className = `health-dot ${h.portable && h.healthy ? 'ok' : 'bad'}`;
+    $('#health-label').textContent = h.portable && h.healthy ? 'Portable · self-contained' : 'Portable · needs attention';
     $('#health-sub').textContent = `${fmtBytes(h.bytes.total)} · ${h.installedCount} installed`;
     return h;
   } catch (e) {
@@ -450,8 +450,14 @@ async function openHealth() {
   if (!h) return toast('Could not read portable health', true);
   const total = Math.max(1, h.bytes.apps + h.bytes.data);
   const body = $('#health-body');
-  body.replaceChildren(
+  const broken = h.apps.filter((a) => !a.ok);
+  // replaceChildren() would print a null as text, so drop the absent sections.
+  body.replaceChildren(...[
     el('p', { class: h.portable ? '' : 'error', text: h.portable ? 'Everything VibeKey needs lives inside one folder. Copy or move it to another drive and it keeps working.' : 'Some entries point outside the root and will not travel with it.' }),
+    broken.length ? el('h3', { text: `Broken apps (${broken.length})` }) : null,
+    broken.length
+      ? el('ul', { class: 'checks', id: 'health-broken' }, broken.map((a) => el('li', {}, el('span', { class: 'mark bad', text: '!' }), el('div', {}, a.name === a.id ? a.id : `${a.name} (Apps/${a.id})`, ...a.problems.map((p) => el('small', { text: p.message }))))))
+      : null,
     el(
       'dl',
       { class: 'kv' },
@@ -469,7 +475,7 @@ async function openHealth() {
     ...(state.data?.catalogs ?? []).filter((c) => !c.user).map((c) =>
       el('label', { class: 'catalog-row' }, el('input', { type: 'checkbox', checked: c.enabled, 'data-catalog': c.name, onchange: (e) => run(() => api('catalogs', { method: 'POST', body: { name: c.name, enabled: e.target.checked } })) }), `${c.title} (${c.count})`),
     ),
-  );
+  ].filter(Boolean));
   $('#dlg-health').showModal();
 }
 
