@@ -1,6 +1,7 @@
 // `npm run test:install [-- id…]` — REAL installs of the starter catalog for this OS (downloads ~1 GB),
 // into a throwaway root. Checks each launch target exists and that command-line tools actually run.
-import { execFileSync } from 'node:child_process';
+// Vendor-installer packages (Unsloth, ~7 GB) are only installed when named.
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import { serveIsolated } from '../dist/core/staticserve.js';
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vibekey-smoke-'));
 const engine = new Engine({ root });
 const only = process.argv.slice(2);
-const apps = engine.listApps().filter((a) => !only.length || only.includes(a.manifest.id));
+const apps = engine.listApps().filter((a) => (only.length ? only.includes(a.manifest.id) : a.manifest.type !== 'github-installer'));
 const failures = [];
 
 /** The program inside a macOS bundle must have survived extraction with its executable bit. */
@@ -25,7 +26,27 @@ function checkBundle(app) {
   }
 }
 
+/** Start a web app the way Launch does (without a window) and wait for its page. */
+async function startServerApp(m) {
+  engine.prepareLaunch(m.id);
+  const home = engine.resolveAppRoot(engine.getInstalled(m.id));
+  const child = spawn(findByGlob(home, m.launch.path), m.launch.args, { cwd: home, env: engine.appEnv(m.id), stdio: 'inherit', detached: process.platform !== 'win32' });
+  try {
+    for (const end = Date.now() + 10 * 60_000; Date.now() < end; ) {
+      if (child.exitCode !== null) throw new Error(`exited with code ${child.exitCode} before serving`);
+      const ok = await fetch(m.launch.openUrl).then((r) => r.ok, () => false);
+      if (ok) return `serving ${m.launch.openUrl}`;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    throw new Error(`did not serve ${m.launch.openUrl} within 10 minutes`);
+  } finally {
+    if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
+    else process.kill(-child.pid, 'SIGKILL');
+  }
+}
+
 async function verify(m) {
+  if (m.type === 'github-installer') return startServerApp(m);
   const dir = engine.appDir(m.id);
   const l = m.launch;
   if (l.kind === 'command') return 'installed (needs its own runtime to run)';

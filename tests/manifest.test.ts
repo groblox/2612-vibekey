@@ -97,7 +97,8 @@ describe('shipped catalogs', () => {
     expect(new Set(parsed.map((m) => m.id)).size).toBe(23);
     expect(new Set(parsed.map((m) => m.category))).toEqual(new Set(CATEGORIES));
     for (const m of parsed) {
-      expect(m.type === 'github-release' || m.type === 'github-repo').toBe(true);
+      expect(m.type).not.toBe('local-app');
+      expect(['github-release', 'github-repo', 'github-installer'].includes(m.type)).toBe(true);
       expect(m.license, `${m.id} license`).toBeTruthy();
     }
   });

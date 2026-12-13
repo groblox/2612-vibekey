@@ -81,17 +81,24 @@ function openInCmd(spawner: Spawner, id: string, cwd: string, commandLine: strin
   spawner(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', line], { cwd, env, verbatim: true });
 }
 
-async function waitForUrl(url: string, fetchImpl: typeof fetch, timeoutMs = 30_000): Promise<boolean> {
+async function reachable(url: string, fetchImpl: typeof fetch): Promise<boolean> {
+  try {
+    await fetchImpl(url, { signal: AbortSignal.timeout(1500) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Open the browser once the app answers, without holding up the launch. */
+function openWhenUp(url: string, spawner: Spawner, fetchImpl: typeof fetch, timeoutMs = 30_000): void {
   const end = Date.now() + timeoutMs;
-  while (Date.now() < end) {
-    try {
-      await fetchImpl(url, { signal: AbortSignal.timeout(1500) });
-      return true;
-    } catch {
+  void (async () => {
+    while (Date.now() < end) {
+      if (await reachable(url, fetchImpl)) return openExternal(url, spawner);
       await new Promise((r) => setTimeout(r, 500));
     }
-  }
-  return false;
+  })();
 }
 
 /** Resolve what launching `id` means (without side effects) and, unless dryRun, start it. */
@@ -100,11 +107,12 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
   if (!info) throw new Error(`"${id}" is not installed. Install it first.`);
   const m = info.manifest;
   const appRoot = engine.resolveAppRoot(info);
+  if (!ctx.dryRun) engine.prepareLaunch(id);
   const spawner = ctx.spawner ?? defaultSpawner;
   const launch = m.launch ?? (m.type === 'local-app' && 'url' in m.source ? ({ kind: 'url', url: m.source.url } as const) : undefined);
   if (!launch) throw new Error(`"${id}" has no launch definition.`);
 
-  const env: NodeJS.ProcessEnv = { ...engine.baseEnv(id), VIBEKEY_APP_DIR: appRoot };
+  const env: NodeJS.ProcessEnv = { ...engine.appEnv(id), VIBEKEY_APP_DIR: appRoot };
   fs.mkdirSync(env.VIBEKEY_DATA_DIR!, { recursive: true });
 
   switch (launch.kind) {
@@ -112,9 +120,14 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
       const exe = findByGlob(appRoot, launch.path);
       if (!exe) throw new Error(`Launch target "${launch.path}" not found in ${appRoot}. Reinstall, or fix launch.path in the manifest.`);
       const args = launch.args ?? [];
-      const cwd = path.dirname(exe);
-      const plan: LaunchPlan = { id, kind: 'exe', description: `${path.basename(exe)} ${args.join(' ')}`.trim(), file: exe, args, cwd, console: launch.console === true, started: false };
+      const cwd = info.method === 'installer' ? appRoot : path.dirname(exe);
+      const plan: LaunchPlan = { id, kind: 'exe', description: `${path.basename(exe)} ${args.join(' ')}`.trim(), file: exe, args, cwd, ...(launch.openUrl ? { url: launch.openUrl } : {}), console: launch.console === true, started: false };
       if (ctx.dryRun) return plan;
+      // A web app that is already up only needs its page: a second server would fight over the port.
+      if (launch.openUrl && (await reachable(launch.openUrl, ctx.fetchImpl ?? fetch))) {
+        openExternal(launch.openUrl, spawner);
+        return { ...plan, description: `open ${launch.openUrl}`, started: true };
+      }
       if (engine.platform === 'darwin' && isAppBundle(exe)) {
         spawner('open', ['-n', exe, ...(args.length ? ['--args', ...args] : [])], { cwd, env });
       } else if (engine.platform === 'darwin' && launch.console) {
@@ -129,6 +142,8 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
       } else {
         spawner(exe, args, { cwd, env: prependPath(env, cwd) });
       }
+      // Loading a large Python app from a USB drive can take minutes.
+      if (launch.openUrl) openWhenUp(launch.openUrl, spawner, ctx.fetchImpl ?? fetch, 5 * 60_000);
       return { ...plan, started: true };
     }
     case 'command': {
@@ -148,12 +163,7 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
       if (launch.console && engine.platform === 'darwin') openInTerminal(spawner, appRoot, argv, env);
       else if (launch.console && engine.platform === 'win32') openInCmd(spawner, id, appRoot, argv.map((a) => (/[\s&|<>^()]/.test(a) || a === '' ? `"${a}"` : a)).join(' '), env);
       else spawner(sc.file, sc.args, { cwd: appRoot, env, verbatim: sc.verbatim });
-      if (launch.openUrl) {
-        const url = launch.openUrl;
-        void waitForUrl(url, ctx.fetchImpl ?? fetch).then((ok) => {
-          if (ok) openExternal(url, spawner);
-        });
-      }
+      if (launch.openUrl) openWhenUp(launch.openUrl, spawner, ctx.fetchImpl ?? fetch);
       return { ...plan, started: true };
     }
     case 'static': {

@@ -154,6 +154,11 @@ export class MockGithub {
       const p = decodeURIComponent(contents[1]!);
       const files = repo.files ?? {};
       if (p === '') return this.json(req, res, Object.keys(files).map((n) => ({ name: n, path: n, type: n.endsWith('/') ? 'dir' : 'file' })));
+      if (p in files && String(req.headers.accept).includes('raw')) {
+        res.writeHead(200, { 'content-type': 'application/vnd.github.raw' });
+        res.end(files[p]);
+        return;
+      }
       if (p in files) return this.json(req, res, { name: p, path: p, type: 'file', encoding: 'base64', content: Buffer.from(files[p]!).toString('base64') });
       return send404();
     }
