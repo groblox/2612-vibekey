@@ -13,6 +13,16 @@ const HOST_SETTINGS = /^(UNSLOTH|STUDIO|HF|HUGGINGFACE|TRANSFORMERS|TORCH|TORCHI
 /** Credentials the user put in the environment on purpose; passing them through writes nothing by itself. */
 const KEPT = /^HF_TOKEN$/i;
 
+/** Shell that drops the same host settings from a Terminal session, which loads the user's own profile. */
+export const UNSET_HOST_SETTINGS = [
+  'for v in $(env | sed -n \'s/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p\'); do',
+  '  case "$v" in',
+  '    HF_TOKEN) ;;',
+  '    UNSLOTH_*|STUDIO_*|HF_*|HUGGINGFACE_*|TRANSFORMERS_*|TORCH_*|TORCHINDUCTOR_*|TRITON_*|UV_*|PIP_*|PYTHON*|CONDA_*|OLLAMA_*|LM_STUDIO_*|LLAMA_*|VIRTUAL_ENV|CUDA_CACHE_PATH) unset "$v" ;;',
+  '  esac',
+  'done',
+];
+
 const under = (dir: string, parent: string, caseless: boolean): boolean => {
   const norm = (p: string) => (caseless ? path.resolve(p).toLowerCase() : path.resolve(p));
   const rel = path.relative(norm(parent), norm(dir));

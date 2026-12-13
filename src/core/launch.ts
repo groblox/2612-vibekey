@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { UNSET_HOST_SETTINGS } from './contain.js';
 import { findByGlob, isAppBundle, type Engine } from './engine.js';
 import { defaultSpawner, prependPath, shellCommand, type Spawner } from './proc.js';
 
@@ -58,13 +59,20 @@ export function openFolder(engine: Engine, id: string, ctx: LaunchContext = {}):
 
 const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** macOS: Terminal runs `.command` files, so write one that starts the tool and then stays open. */
-function openInTerminal(spawner: Spawner, cwd: string, argv: string[], env: NodeJS.ProcessEnv): void {
+/**
+ * macOS: Terminal runs `.command` files, so write one that starts the tool and then stays open.
+ * Terminal does not inherit our environment: every variable VibeKey changed has to be written into the
+ * script. Only the changes are written, so tokens in the user's environment never reach the disk.
+ */
+function openInTerminal(spawner: Spawner, cwd: string, argv: string[], env: NodeJS.ProcessEnv, contained = false): void {
   const script = path.join(env.VIBEKEY_DATA_DIR!, 'launch.command');
   const lines = [
     '#!/bin/sh',
     '# Rewritten by VibeKey on every launch.',
-    ...['VIBEKEY_ROOT', 'VIBEKEY_APP_DIR', 'VIBEKEY_DATA_DIR'].map((k) => `export ${k}=${shellQuote(env[k]!)}`),
+    ...(contained ? UNSET_HOST_SETTINGS : []),
+    ...Object.entries(env)
+      .filter(([k, v]) => v !== undefined && /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && (/^VIBEKEY_(ROOT|APP_DIR|DATA_DIR)$/.test(k) || process.env[k] !== v))
+      .map(([k, v]) => `export ${k}=${shellQuote(v!)}`),
     `export PATH=${shellQuote(cwd)}:"$PATH"`,
     `cd ${shellQuote(cwd)} || exit 1`,
     argv.map(shellQuote).join(' '),
@@ -131,7 +139,7 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
       if (engine.platform === 'darwin' && isAppBundle(exe)) {
         spawner('open', ['-n', exe, ...(args.length ? ['--args', ...args] : [])], { cwd, env });
       } else if (engine.platform === 'darwin' && launch.console) {
-        openInTerminal(spawner, cwd, [exe, ...args], env);
+        openInTerminal(spawner, cwd, [exe, ...args], env, info.method === 'installer');
       } else if (engine.platform === 'win32' && /\.(bat|cmd)$/i.test(exe)) {
         // Batch files need a shell; `start` gives them their own window.
         const cmdline = `start "VibeKey: ${id}" /D "${cwd}" "${exe}" ${args.join(' ')}`.trimEnd();

@@ -231,6 +231,28 @@ describe('installing a github-installer package', () => {
     expect(engine.getInstalled('studio')).toBeNull();
   });
 
+  it('carries the containment into the macOS Terminal script without writing other variables to disk', async () => {
+    release('v1');
+    mock.add({ full_name: 'acme/studio', releases: [{ tag: 'v1', assets: [] }], files: { 'install.sh': '# installer' } });
+    const mac = { ...manifest, script: 'install.sh', launch: { kind: 'exe', path: 'venv/python.exe', console: true } };
+    const root = makeRoot([mac]);
+    const engine = makeEngine(root, mock, { platform: 'darwin', arch: 'arm64', runScript: fakeScript([]) });
+    await engine.install('studio');
+    process.env.VIBEKEY_TEST_SECRET = 'do-not-write';
+    try {
+      await launchApp(engine, 'studio', { spawner: () => undefined });
+    } finally {
+      delete process.env.VIBEKEY_TEST_SECRET;
+    }
+    const script = fs.readFileSync(path.join(root, 'Data', 'studio', 'launch.command'), 'utf8');
+    const home = path.join(root, 'Data', 'studio', 'home-mac');
+    expect(script).toContain(`export HOME='${path.join(home, '_profile')}'`);
+    expect(script).toContain(`export TOOL_HOME='${home}'`);
+    expect(script).toContain('unset "$v"');
+    expect(script.indexOf('unset "$v"')).toBeLessThan(script.indexOf('export TOOL_HOME'));
+    expect(script).not.toContain('do-not-write');
+  });
+
   it('does not record an install whose script failed', async () => {
     release('v1');
     const { engine } = setup(true);
