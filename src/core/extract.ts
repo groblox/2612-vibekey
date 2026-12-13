@@ -375,12 +375,17 @@ export async function extractTar(tarFile: string, destDir: string, opts: Extract
   }
 }
 
-// ───────────────────────── tar.bz2 (macOS) ─────────────────────────
+// ───────────────────────── tar.bz2 ─────────────────────────
 
-/** Node has no bzip2, so macOS's own `bunzip2` turns the archive into a plain tar for {@link extractTar}. */
+/**
+ * Node has no bzip2, so a program of the system turns the archive into a plain tar for {@link extractTar}:
+ * `bunzip2` on macOS and Linux, and on Windows its own `tar.exe`, which copies the entries (`@-`) without
+ * unpacking any.
+ */
 export async function bunzip2File(source: string, dest: string, maxTotalBytes = MAX_TOTAL): Promise<void> {
   const fd = fs.openSync(source, 'r');
-  const child = spawn('/usr/bin/bunzip2', ['-c'], { stdio: [fd, 'pipe', 'pipe'] });
+  const [program, args] = process.platform === 'win32' ? [path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-cf', '-', '@-']] : ['/usr/bin/bunzip2', ['-c']];
+  const child = spawn(program, args, { stdio: [fd, 'pipe', 'pipe'], windowsHide: true });
   let stderr = '';
   child.stderr!.on('data', (d: Buffer) => (stderr += d.toString()));
   const exit = new Promise<number | null>((resolve, reject) => {
@@ -389,7 +394,7 @@ export async function bunzip2File(source: string, dest: string, maxTotalBytes = 
   });
   try {
     const [code] = await Promise.all([exit, pipeline(child.stdout!, limit(maxTotalBytes), fs.createWriteStream(dest))]);
-    if (code !== 0) throw new ArchiveError(`cannot decompress: ${stderr.trim() || `bunzip2 exit code ${code}`}`);
+    if (code !== 0) throw new ArchiveError(`cannot decompress: ${stderr.trim() || `exit code ${code}`}`);
   } catch (e) {
     child.kill();
     throw e instanceof ArchiveError ? e : new ArchiveError(`cannot decompress: ${(e as Error).message}`);

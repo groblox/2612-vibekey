@@ -19,8 +19,10 @@ import {
   type GithubReleaseManifest,
   type GithubRepoManifest,
   type LocalAppManifest,
+  type ModelSpec,
   type PackageManifest,
 } from './manifest.js';
+import { copyFoundModel, listFiles, modelDir, modelPlaces, presentModel, sha256File, verifiedModel } from './models.js';
 import { dirSize, ensureRoot, isInside, resolveInside, rootPaths, type RootPaths } from './paths.js';
 import { git, gitAvailable, runCommand, runScript, type ScriptRunner } from './proc.js';
 import {
@@ -57,12 +59,14 @@ export interface EngineOptions {
   /** How vendor install scripts run and how the registry is read; replaced in tests. */
   runScript?: ScriptRunner;
   reg?: RegRunner;
+  /** Folders searched for models another app already downloaded; tests point it at a fixture. */
+  modelPlaces?: string[];
   /** Touch nothing on construction (no folder skeleton, catalog seeding or staging cleanup). For inspection only. */
   readOnly?: boolean;
 }
 
 export interface HealthProblem {
-  kind: 'state' | 'launch-target' | 'reference' | 'persist';
+  kind: 'state' | 'launch-target' | 'reference' | 'persist' | 'model';
   message: string;
 }
 
@@ -124,6 +128,8 @@ export class Engine {
   private readonly runScript: ScriptRunner;
   private readonly reg: RegRunner | undefined;
   readonly platform: NodeJS.Platform;
+  /** Folders searched for models another app already downloaded. */
+  readonly modelPlaces: string[];
   readonly arch: string;
   private readonly updatesFile: string;
   private sizes?: Promise<{ apps: number; data: number; rollback: number; catalog: number }>;
@@ -147,6 +153,7 @@ export class Engine {
     this.renameRetryMs = opts.renameRetryMs ?? 250;
     this.runScript = opts.runScript ?? runScript;
     this.reg = opts.reg;
+    this.modelPlaces = opts.modelPlaces ?? modelPlaces(this.env, this.platform);
     this.catalogCache = this.readCatalog();
     this.updates = loadUpdateCache(this.updatesFile);
     if (!opts.readOnly) this.cleanStaging();
@@ -582,6 +589,7 @@ export class Engine {
       const r = await this.checkOne(m);
       if (!r.resolved) throw new Error(r.error ?? 'could not resolve latest version');
       if (!r.available) {
+        if (m.models?.some((s) => !presentModel(modelDir(this.paths, m.id, s), s))) return this.doInstall(m, onProgress, 'update'); // repair
         const msg = fromInstall ? `${m.name} is already installed and up to date (${installed.version}).` : `${m.name} is up to date (${installed.version}).`;
         return { id: m.id, action: 'noop', version: installed.version, warnings: [], message: msg };
       }
@@ -615,6 +623,7 @@ export class Engine {
       }
       this.copyPersisted(previous ? this.appDir(m.id) : this.keptDir(m.id), stage, m.persist);
       this.checkLaunchTarget(m, stage, warnings);
+      await this.ensureModels(m, progress);
       info = {
         ...info,
         warnings,
@@ -641,9 +650,53 @@ export class Engine {
     }
   }
 
+  /** Put every model the package needs in Data/<id>/models/: keep it, copy it from elsewhere on this computer, or download it. */
+  private async ensureModels(m: PackageManifest, progress: ProgressFn): Promise<void> {
+    for (const spec of m.models ?? []) {
+      const dir = modelDir(this.paths, m.id, spec);
+      progress({ phase: 'setup', message: `Looking for ${spec.name} on this computer` });
+      if (await verifiedModel(dir, spec)) continue;
+      const stage = path.join(this.paths.staging, `${m.id}-model-${rand()}`);
+      fs.mkdirSync(stage, { recursive: true });
+      try {
+        const ready = path.join(stage, 'ready');
+        if (!(await copyFoundModel(spec, await listFiles(this.modelPlaces), ready))) await this.downloadModel(spec, stage, ready, progress);
+        fs.mkdirSync(path.dirname(dir), { recursive: true });
+        this.rmrf(dir);
+        await this.renameRetry(ready, dir);
+      } finally {
+        this.rmrf(stage);
+      }
+    }
+  }
+
+  private async downloadModel(spec: ModelSpec, stage: string, ready: string, progress: ProgressFn): Promise<void> {
+    const file = urlFileName(spec.url);
+    const dl = path.join(stage, 'download');
+    // For a moment the archive, its plain tar and the files exist side by side.
+    const need = spec.size + 2 * Object.values(spec.files).reduce((n, f) => n + f.size, 0);
+    const disk = await fs.promises.statfs(stage);
+    const free = disk.bavail * disk.bsize;
+    if (free < need) throw new Error(`${spec.name} needs about ${Math.ceil(need / 1e6)} MB of free space while it installs, and this drive has ${Math.floor(free / 1e6)} MB.`);
+    progress({ phase: 'download', message: spec.name, received: 0, total: spec.size });
+    const got = await this.github.download(spec.url, dl, { onProgress: (received) => progress({ phase: 'download', message: spec.name, received, total: spec.size }) });
+    progress({ phase: 'verify', message: spec.name });
+    if (got.sha256 !== spec.sha256) throw new Error(`SHA-256 mismatch for ${spec.name}: expected ${spec.sha256}, got ${got.sha256}`);
+    progress({ phase: 'extract', message: spec.name });
+    const unpacked = path.join(stage, 'unpacked');
+    fs.mkdirSync(unpacked);
+    fs.mkdirSync(ready);
+    await this.unpack(file, dl, unpacked, {});
+    for (const [name, want] of Object.entries(spec.files)) {
+      const from = resolveInside(unpacked, name, 'model file');
+      if (!fs.existsSync(from) || (await sha256File(from)) !== want.sha256) throw new Error(`${file} does not contain the expected ${name}`);
+      fs.renameSync(from, path.join(ready, name));
+    }
+  }
+
   private checkLaunchTarget(m: PackageManifest, stage: string, warnings: string[]): void {
     const l = m.launch;
-    if (!l || (l.kind !== 'exe' && l.kind !== 'static')) return;
+    if (!l || (l.kind !== 'exe' && l.kind !== 'static' && l.kind !== 'view')) return;
     if (m.type === 'local-app' && m.mode !== 'copy') return;
     if (m.type === 'github-installer') return; // its launch target is in the home, checked after the script ran
     if (!findByGlob(stage, l.path)) warnings.push(`Launch target "${l.path}" was not found in the package — check the manifest's launch.path.`);
@@ -720,7 +773,7 @@ export class Engine {
         await extractMsi(dl, stage);
         return;
       }
-      if (/\.tar\.bz2$/i.test(assetName) && mac) {
+      if (/\.tar\.bz2$/i.test(assetName)) {
         const tar = `${dl}.tar`;
         try {
           await bunzip2File(dl, tar);
@@ -736,7 +789,7 @@ export class Engine {
       } else if (/\.zip$/i.test(assetName) || looksLikeZip(dl)) {
         await extractZip(dl, stage, opts);
       } else if (/\.(7z|rar|gz|xz|bz2|msi|msix|appx|pkg)$/i.test(assetName)) {
-        throw new Error(`Unsupported asset type "${assetName}" — VibeKey installs .zip, .tar.gz and .dmg archives and single executables.`);
+        throw new Error(`Unsupported asset type "${assetName}" — VibeKey installs .zip, .tar.gz, .tar.bz2 and .dmg archives and single executables.`);
       } else {
         const target = resolveInside(stage, m.saveAs ?? assetName, 'saveAs');
         fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -955,6 +1008,8 @@ export class Engine {
           throw new Error(`Could not set your ${m.name} settings aside, so nothing was removed: ${(e as Error).message}`);
         }
       }
+      // Like an installer's runtime: large, and fetched again by an install.
+      if (m.models?.length) this.rmrf(path.join(this.paths.data, id, 'models'));
       if (m.type === 'github-installer' && !opts.purgeData) {
         const home = installerHome(this.paths, id);
         for (const rel of [...(m.runtime ?? []), '_tmp']) this.rmrf(resolveInside(home, rel, 'runtime'));
@@ -972,7 +1027,7 @@ export class Engine {
         id,
         action: 'remove',
         warnings: [],
-        message: `Removed ${installed.manifest.name}${opts.purgeData ? ' and its data' : ` (your data in Data/${id}/ was kept)`}`,
+        message: `Removed ${installed.manifest.name}${opts.purgeData ? ' and its data' : m.models?.length ? ' and its downloaded models' : ` (your data in Data/${id}/ was kept)`}`,
       };
     });
   }
@@ -1023,11 +1078,12 @@ export class Engine {
         }
         if (appRoot) {
           const l = m.launch;
-          if (l && (l.kind === 'exe' || l.kind === 'static')) {
+          if (l && (l.kind === 'exe' || l.kind === 'static' || l.kind === 'view')) {
             const hit = findByGlob(appRoot, l.path);
             if (!hit || !(isFile(hit) || (isAppBundle(l.path) && isDirectory(hit)))) problems.push({ kind: 'launch-target', message: `launch target "${l.path}" is missing` });
           }
           problems.push(...persistProblems(appRoot, m.persist));
+          for (const s of m.models ?? []) if (!presentModel(modelDir(this.paths, m.id, s), s)) problems.push({ kind: 'model', message: `${s.name} is missing or incomplete; install again to repair it` });
         }
       }
     } catch (e) {

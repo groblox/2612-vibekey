@@ -24,6 +24,7 @@ The examples below are annotated with comments. Real files are plain JSON, witho
 | `offlineNote` | | What it still needs before working offline; shown in Power Kit. Up to 300 characters |
 | `persist` | | Paths inside the app folder that survive updates, rollbacks and a reinstall |
 | `env` | | Extra variables for setup and launch |
+| `models` | | Large files the tool needs; see below |
 | `platforms` | | Per-OS overrides; see below |
 
 ## Types
@@ -117,11 +118,30 @@ A folder you already have.
 | `command` | `command` (bare name), `args`, `console`, `openUrl` |
 | `static` | `path`, `isolated` |
 | `url` | `url` |
+| `view` | `view` (only `voice`), `path` of the program that page of the launcher uses |
 
 - `openUrl` must be a `localhost` or `127.0.0.1` address.
 - `console: true` opens a terminal with the program's folder on `PATH`.
 - `isolated: true` gives a web app its own port, so it keeps browser storage and can use USB and Bluetooth.
 - `workdir: "data"` starts in `Data/<id>/`. An argument containing `*` (and no slash) then becomes one argument per matching file, and launching fails with a helpful message if there are none.
+
+## Models
+
+Files that are too large to download twice. An install looks for them in `Data/<id>/models/`, then in the places listed in `modelPlaces()` (`src/core/models.ts`), and only then downloads. Files are matched by size and SHA-256, never by name. Uninstalling deletes them.
+
+```jsonc
+"models": [{
+  "name": "Parakeet v3", "folder": "parakeet",
+  "url": "https://example.org/parakeet.tar.bz2", "size": 487211443, "sha256": "<of the download>",
+  "files": { "encoder.onnx": { "size": 652282294, "sha256": "<of the file>" } },
+  "alternatives": [{ "name": "Parakeet v2", "files": { "encoder.onnx": { "size": 1, "sha256": "…" } } }]
+}]
+```
+
+- `files` are the ones to keep, at the top of the archive or in its single folder. `url` can also be one plain file.
+- `alternatives` are versions that will do if one is already on the computer. They need the same file names and are never downloaded.
+- `{data}/models/<folder>/<file>` is their path in launch arguments.
+- For a `download`, raise `version` when the models change: an installed copy is only looked at again when the version differs or a file is missing.
 
 ## Placeholders
 

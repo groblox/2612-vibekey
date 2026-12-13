@@ -175,6 +175,13 @@ h1 { max-width: 26ch; margin-bottom: 20px; font: 380 clamp(1.7rem, 2.6vw, 2.5rem
 .prose b { font-weight: 500; }
 code { padding: 1px 5px; border-radius: 3px; background: var(--hi); font: .86em var(--mono); overflow-wrap: anywhere; }
 
+/* ---- Middle: Voice to text ---- */
+.drop { padding: 30px 20px; border: 1px dashed var(--faint); border-radius: 6px; color: var(--dim); text-align: center; }
+#voice-result .section { margin: 0 0 10px; text-transform: none; letter-spacing: 0; font-size: .92rem; overflow-wrap: anywhere; }
+.transcript { max-width: 68ch; font-size: 1.06rem; line-height: 1.65; }
+.transcript p { margin-bottom: 1em; overflow-wrap: anywhere; }
+#voice-tools { margin: 0 0 18px; }
+
 /* ---- Right: a timeline ---- */
 .rail-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; font: 400 1.16rem var(--sans); letter-spacing: -.012em; }
 .rail-head .link { font-size: .84rem; color: var(--dim); text-decoration: none; }

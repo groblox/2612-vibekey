@@ -4,9 +4,9 @@
 
 VibeKey: a LiberKey-inspired portable launcher + GitHub auto-updating package hub (Node.js + TypeScript, zero-build vanilla-JS UI, one runtime dependency: `yauzl`). See README.md; read HANDOFF.md for the current state and known problems, docs/ARCHITECTURE.md and docs/MANIFESTS.md for internals.
 
-- `src/core/` — engine: `paths` (portable-root + path safety), `manifest` (types + validation), `github` (API client, ETag cache), `extract` (Zip Slip-safe zip, tar, dmg, msi), `engine` (install/update/rollback/remove/health), `inspect` (add-github detection), `launch`, `catalog`, `gitguard`, `staticserve`, `installer` + `contain` (the `github-installer` type).
+- `src/core/` — engine: `paths` (portable-root + path safety), `manifest` (types + validation), `github` (API client, ETag cache), `extract` (Zip Slip-safe zip, tar, dmg, msi), `engine` (install/update/rollback/remove/health), `inspect` (add-github detection), `launch`, `catalog`, `gitguard`, `staticserve`, `installer` + `contain` (the `github-installer` type), `models` (large files found on the computer or downloaded), `voice` (speech to text).
 - `src/server/server.ts` — local HTTP API + static hosting (127.0.0.1:4490). `src/cli.ts` — `vibekey` CLI. `ui/` — the launcher UI (no build step).
-- `Catalog/starter.json` — 27 verified real projects (per-OS builds under `platforms`); `Catalog/mine.json` — the owner's own tools. Never add an entry without verifying it (`gh api repos/<o>/<r>/releases/latest`) and running `npm run test:live`.
+- `Catalog/starter.json` — 28 verified real projects (per-OS builds under `platforms`); `Catalog/mine.json` — the owner's own tools. Never add an entry without verifying it (`gh api repos/<o>/<r>/releases/latest`) and running `npm run test:live`.
 
 ## Commands
 

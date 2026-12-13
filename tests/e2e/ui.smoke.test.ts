@@ -78,7 +78,7 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
 
     // ── sidebar: views + all categories, each populated by the starter catalog
     const views = await page.locator('#nav-views button').allInnerTexts();
-    expect(views.map((v) => v.replace(/\s+\d+$/, ''))).toEqual(['Favorites', 'Installed', 'Discover', 'Power Kit', 'Updates']);
+    expect(views.map((v) => v.replace(/\s+\d+$/, ''))).toEqual(['Favorites', 'Installed', 'Discover', 'Power Kit', 'Updates', 'Voice to text']);
     const catButtons = await page.locator('#nav-cats .twig').allInnerTexts();
     expect(catButtons.map((c) => c.replace(/\s+\d+$/, ''))).toEqual([...CATEGORIES]);
     for (const cat of CATEGORIES) {
@@ -277,6 +277,56 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     await page.locator('[data-view="discover"]').click();
     await pw(page.locator('#kit-install')).toHaveCount(0);
     await pw(page.locator('.card .offline-note')).toHaveCount(0);
+    await page.close();
+  });
+
+  it('offers to set up voice to text, then turns a dropped-in file into text', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(srv.url);
+    await page.locator('#btn-voice').click();
+    await pw(page.locator('#voice-check')).toContainText('None that VibeKey can use was found');
+    await pw(page.locator('#voice-setup')).toContainText('Download and set up');
+    expect(await page.locator('#nav-views [aria-current]').innerText()).toBe('Voice to text');
+    await page.screenshot({ path: path.join(shots, 'voice-setup.png') });
+
+    // As if it were installed: the model is hundreds of megabytes.
+    await page.route('**/api/state', async (route) => {
+      const json = await (await route.fetch()).json();
+      json.apps.find((a: { id: string }) => a.id === 'voice-to-text').installed = { version: '1', method: 'download', installedAt: new Date().toISOString(), warnings: [], path: 'Apps/voice-to-text' };
+      await route.fulfill({ json });
+    });
+    await page.route('**/api/voice', (route) => route.fulfill({ json: { id: 'voice-to-text', ready: true, model: 'm', downloadBytes: 0, foundHere: false, others: [] } }));
+    let sent: Buffer | null = null;
+    await page.route('**/api/transcribe', (route) => {
+      sent = route.request().postDataBuffer();
+      return route.fulfill({ status: 202, json: { id: 'talk', status: 'running' } });
+    });
+    const segments = [{ start: 0.5, end: 2, text: 'Hello there.' }, { start: 2.2, end: 3, text: 'Same thought.' }, { start: 9, end: 3661.5, text: 'A new one.' }];
+    await page.route('**/api/jobs/talk', (route) => route.fulfill({ json: { id: 'talk', status: 'done', transcript: { segments } } }));
+    await page.reload();
+
+    // A stereo 44.1 kHz WAV, which the page turns into the 16 kHz mono the speech program wants.
+    const pcm = Buffer.alloc(44 + 44100 * 4);
+    pcm.write('RIFF', 0);
+    pcm.writeUInt32LE(pcm.length - 8, 4);
+    pcm.write('WAVEfmt ', 8);
+    for (const [at, v] of [[16, 16], [24, 44100], [28, 176400], [40, 44100 * 4]] as const) pcm.writeUInt32LE(v, at);
+    for (const [at, v] of [[20, 1], [22, 2], [32, 4], [34, 16]] as const) pcm.writeUInt16LE(v, at);
+    pcm.write('data', 36);
+    await page.locator('#voice-input').setInputFiles({ name: 'talk.wav', mimeType: 'audio/wav', buffer: pcm });
+    await pw(page.locator('#transcript p')).toHaveText(['Hello there. Same thought.', 'A new one.']);
+    expect(sent!.readUInt32LE(24)).toBe(16000);
+    expect(sent!.length).toBe(44 + 32000);
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save subtitles' }).click()]);
+    expect(file.suggestedFilename()).toBe('talk.srt');
+    expect(fs.readFileSync((await file.path())!, 'utf8')).toContain('3\n00:00:09,000 --> 01:01:01,500\nA new one.');
+    await page.screenshot({ path: path.join(shots, 'voice.png') });
+    await page.locator('#nav-views button[data-view="discover"]').click();
+    await page.locator('.card[data-id="voice-to-text"]').getByRole('button', { name: 'Launch' }).click();
+    await pw(page.locator('#transcript p')).toHaveCount(2); // still there
+    expect(errors).toEqual([]);
     await page.close();
   });
 

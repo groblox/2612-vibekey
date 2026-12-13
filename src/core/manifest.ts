@@ -19,7 +19,27 @@ export type LaunchSpec =
   | { kind: 'command'; command: string; args?: string[]; openUrl?: string; console?: boolean }
   /** `isolated` serves the app on its own localhost port, so it keeps browser storage and USB/Bluetooth access. */
   | { kind: 'static'; path: string; isolated?: boolean }
-  | { kind: 'url'; url: string };
+  | { kind: 'url'; url: string }
+  /** A page of the launcher itself that drives the program at `path`. */
+  | { kind: 'view'; view: (typeof VIEWS)[number]; path: string };
+
+const VIEWS = ['voice'] as const;
+
+/** File name -> what it must be. */
+export type ModelFiles = Record<string, { size: number; sha256: string }>;
+
+/** A large data file or archive of them that the tool needs, kept in `Data/<id>/models/<folder>/`. */
+export interface ModelSpec {
+  name: string;
+  folder: string;
+  url: string;
+  size: number;
+  sha256: string;
+  /** The files to keep, as they are once unpacked. */
+  files: ModelFiles;
+  /** Other versions that are used if one is already on the computer. They are never downloaded. */
+  alternatives?: { name: string; files: ModelFiles }[];
+}
 
 interface BaseManifest {
   id: string;
@@ -36,6 +56,8 @@ interface BaseManifest {
   launch?: LaunchSpec;
   /** What this tool still needs (downloads, sign-ins, data) before it works with no internet. */
   offlineNote?: string;
+  /** Installed along with the program: copied from this computer when it already has them, else downloaded. */
+  models?: ModelSpec[];
   /**
    * Per-OS overrides of the fields above. When present it is authoritative: the package is only offered
    * on the platforms listed (an empty object means "the fields above work here as they are").
@@ -186,6 +208,40 @@ function validateEnv(v: unknown, errors: string[]): Record<string, string> | und
   return v as Record<string, string>;
 }
 
+function validateModels(v: unknown, errors: string[]): ModelSpec[] | undefined {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || v.length > 8) {
+    errors.push('models: must be an array of at most 8');
+    return undefined;
+  }
+  const plainName = (n: unknown): boolean => typeof n === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(n) && !n.endsWith('.');
+  const isSha = (s: unknown): boolean => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
+  const isSize = (n: unknown): boolean => Number.isSafeInteger(n) && (n as number) > 0;
+  const isName = (n: unknown): boolean => typeof n === 'string' && n.trim().length > 0 && n.length <= 80;
+  const filesOk = (f: unknown): f is ModelFiles => isObj(f) && Object.keys(f).length > 0 && Object.keys(f).length <= 32 && Object.entries(f).every(([name, x]) => plainName(name) && isObj(x) && isSize(x.size) && isSha(x.sha256));
+  for (const [i, m] of v.entries()) {
+    const at = `models[${i}]`;
+    if (!isObj(m)) {
+      errors.push(`${at}: must be an object`);
+      continue;
+    }
+    if (!isName(m.name)) errors.push(`${at}.name: required, at most 80 chars`);
+    if (!plainName(m.folder)) errors.push(`${at}.folder: must be a plain folder name`);
+    if (typeof m.url !== 'string' || !(isHttpUrl(m.url, true) || isLocalhostUrl(m.url))) errors.push(`${at}.url: must be an https URL`);
+    else if (!plainName(urlFileName(m.url))) errors.push(`${at}.url: must end in a plain file name`);
+    if (!isSize(m.size)) errors.push(`${at}.size: required, in bytes`);
+    if (!isSha(m.sha256)) errors.push(`${at}.sha256: required (64 lowercase hex chars)`);
+    if (!filesOk(m.files)) errors.push(`${at}.files: must map plain file names to {size, sha256}`);
+    const alternatives = m.alternatives ?? [];
+    if (!Array.isArray(alternatives) || alternatives.length > 8) errors.push(`${at}.alternatives: must be an array of at most 8`);
+    else if (isObj(m.files)) {
+      const names = Object.keys(m.files).sort().join();
+      for (const a of alternatives) if (!isObj(a) || !isName(a.name) || !filesOk(a.files) || Object.keys(a.files).sort().join() !== names) errors.push(`${at}.alternatives: each needs a name and the same file names as the model`);
+    }
+  }
+  return v as ModelSpec[];
+}
+
 function validateLaunch(v: unknown, errors: string[]): LaunchSpec | undefined {
   if (v === undefined) return undefined;
   if (!isObj(v)) {
@@ -233,8 +289,13 @@ function validateLaunch(v: unknown, errors: string[]): LaunchSpec | undefined {
       }
       return { kind: 'url', url: v.url as string };
     }
+    case 'view': {
+      const p = relCheck(v.path, 'launch.path');
+      if (!(VIEWS as readonly unknown[]).includes(v.view)) errors.push(`launch.view: must be one of ${VIEWS.join(' | ')}`);
+      return p ? { kind: 'view', view: v.view as (typeof VIEWS)[number], path: p } : undefined;
+    }
     default:
-      errors.push('launch.kind: must be one of exe | command | static | url');
+      errors.push('launch.kind: must be one of exe | command | static | url | view');
       return undefined;
   }
 }
@@ -307,6 +368,7 @@ export function validateManifest(input: unknown): ValidationResult {
   const env = validateEnv(input.env, errors);
   const launch = validateLaunch(input.launch, errors);
   if (input.offlineNote !== undefined && (typeof input.offlineNote !== 'string' || input.offlineNote.length > 300)) errors.push('offlineNote: must be a string of at most 300 chars');
+  const models = validateModels(input.models, errors);
   const platforms = validatePlatforms(input, errors);
 
   const base = {
@@ -321,6 +383,7 @@ export function validateManifest(input: unknown): ValidationResult {
     ...(env && Object.keys(env).length ? { env } : {}),
     ...(launch ? { launch } : {}),
     ...(typeof input.offlineNote === 'string' ? { offlineNote: input.offlineNote } : {}),
+    ...(models?.length ? { models } : {}),
     ...(platforms ? { platforms } : {}),
   };
 

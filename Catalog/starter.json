@@ -474,6 +474,67 @@
       "offlineNote": "Use Chrome or Edge for USB and Bluetooth radios."
     },
     {
+      "id": "voice-to-text",
+      "name": "Voice to text",
+      "description": "Turns recordings, videos and speech from the microphone into text. Runs on this computer and needs no internet once installed. English and 24 other European languages.",
+      "category": "Productivity",
+      "type": "download",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts.tar.bz2",
+      "version": "2.0.4",
+      "sha256": "156c0bc9d11c2e487988af145b1884e52b407930e4fbe5f0ff16fb65c7a639a8",
+      "launch": {"kind": "view", "view": "voice", "path": "**/sherpa-onnx-vad-with-offline-asr.exe"},
+      "homepage": "https://huggingface.co/moondream/parakeet-ultra",
+      "license": "Apache-2.0, model CC-BY-4.0",
+      "tags": ["voice", "speech", "transcription", "dictation", "parakeet", "whisper", "offline", "power-kit"],
+      "offlineNote": "Nothing: it works offline as installed. FFmpeg adds more video formats.",
+      "models": [
+        {
+          "name": "Silero voice detector",
+          "folder": "silero",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+          "size": 643854,
+          "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+          "files": {
+            "silero_vad.onnx": {"size": 643854, "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"}
+          }
+        },
+        {
+          "name": "Parakeet TDT 0.6B Ultra",
+          "folder": "parakeet",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8.tar.bz2",
+          "size": 487134290,
+          "sha256": "d216b71d7f628b3f2f2a20ee7ead39ff0b075984959eb4bf6ddf8dc8da737c09",
+          "files": {
+            "encoder.int8.onnx": {"size": 652282345, "sha256": "b43072e1b721f18a3df03fcfeb763ff7c4debdf29843598a3aba2f703e2780a3"},
+            "decoder.int8.onnx": {"size": 11845274, "sha256": "1fab98fe6c12aded87d2da66272cc9e148d0a0044ce3850a12fe56302ec4a922"},
+            "joiner.int8.onnx": {"size": 6355277, "sha256": "8a71aaccfdba3d451775507a889afd2257d2e754463fd81095a8c8f290f924c2"},
+            "tokens.txt": {"size": 93939, "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"}
+          },
+          "alternatives": [
+            { "name": "Parakeet TDT 0.6B v3", "files": {
+              "encoder.int8.onnx": {"size": 652282294, "sha256": "1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479"},
+              "decoder.int8.onnx": {"size": 11845274, "sha256": "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5"},
+              "joiner.int8.onnx": {"size": 6355277, "sha256": "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98"},
+              "tokens.txt": {"size": 93939, "sha256": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"}
+            } }
+          ]
+        }
+      ],
+      "platforms": {
+        "win32": {},
+        "darwin-arm64": {
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-arm64-shared-no-tts.tar.bz2",
+          "sha256": "3cc8adbcccd438e6246c830ad27dff1bae7606fe83353a0af513b4c920dda824",
+          "launch": {"kind": "view", "view": "voice", "path": "**/sherpa-onnx-vad-with-offline-asr"}
+        },
+        "darwin-x64": {
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-x64-shared-no-tts.tar.bz2",
+          "sha256": "d91a4de138514c454adc7f5c684358e1a8d32b6478ea0ac53529b3ff0e72598c",
+          "launch": {"kind": "view", "view": "voice", "path": "**/sherpa-onnx-vad-with-offline-asr"}
+        }
+      }
+    },
+    {
       "id": "kiwix",
       "name": "Kiwix (offline maps & Wikipedia)",
       "description": "Opens .zim archives in your browser with no internet: OpenStreetMap country maps, Wikipedia, medical and repair references.",

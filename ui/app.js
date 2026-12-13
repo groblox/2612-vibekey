@@ -3,6 +3,7 @@
 
 import { appEmoji, appIcon, categoryEmoji, icon } from './glyphs.js';
 import { halftone } from './halftone.js';
+import { clock, paragraphs, record, subtitles, toWav } from './voice.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -54,6 +55,7 @@ const state = {
   view: 'discover',
   category: 'all',
   app: null, // id of the app whose page is open
+  onVoice: false, // the Voice to text page is open
   query: '',
   jobs: new Map(), // appId -> { jobId, progress, done }
   failures: new Map(), // appId -> message of the last failed install or update
@@ -61,6 +63,17 @@ const state = {
   checking: false,
   batch: null, // 'install' | 'update' while a list of apps is worked through
   inspected: null,
+};
+
+const voice = {
+  status: null, // what /api/voice says
+  recorder: null,
+  name: '', // of the recording being worked on, or shown
+  doing: null, // 'read' | 'listen' while a recording is worked on
+  job: null,
+  progress: null,
+  segments: null,
+  error: null,
 };
 
 const VIEWS = [
@@ -115,7 +128,7 @@ function visibleApps() {
 
 // ───────────── where we are: kept in the address, so Back and reload work ─────────────
 
-const address = ({ app, view, category = 'all' }) => (app ? `#/app/${app}` : `#/${view}${category === 'all' ? '' : `/${encodeURIComponent(category)}`}`);
+const address = ({ app, page, view, category = 'all' }) => (page ? `#/${page}` : app ? `#/app/${app}` : `#/${view}${category === 'all' ? '' : `/${encodeURIComponent(category)}`}`);
 
 function go(place) {
   const hash = address(place);
@@ -131,19 +144,24 @@ function readAddress() {
     /* a mangled address: fall through to the default view */
   }
   const before = state.app;
+  const wasOnVoice = state.onVoice;
+  state.onVoice = parts[0] === 'voice' && !!voiceApp();
   if (parts[0] === 'app' && byId(parts[1])) state.app = parts[1];
+  else if (state.onVoice) state.app = null;
   else {
     state.app = null;
     state.view = Object.hasOwn(IN_VIEW, parts[0]) ? parts[0] : apps().some((a) => a.installed) ? 'installed' : 'discover';
     state.category = (state.data?.categories ?? []).includes(parts[1]) ? parts[1] : 'all';
   }
+  if (state.onVoice && !wasOnVoice) void loadVoice();
   render();
-  if (state.app && state.app !== before) {
+  if ((state.app && state.app !== before) || (state.onVoice && !wasOnVoice)) {
     window.scrollTo(0, $('#main').offsetTop);
     $('#headline').focus({ preventScroll: true });
   }
 }
 
+const onList = () => !state.app && !state.onVoice;
 const toList = () => go({ view: state.view, category: state.category });
 
 function clearSearch() {
@@ -165,10 +183,11 @@ function renderNav() {
         clearSearch();
         go({ view });
       };
-      return el('li', {}, leaf({ 'data-view': view, 'aria-current': current(!state.app && state.view === view), onclick: open }, icon(view), label, apps().filter(IN_VIEW[view]).length));
+      return el('li', {}, leaf({ 'data-view': view, 'aria-current': current(onList() && state.view === view), onclick: open }, icon(view), label, apps().filter(IN_VIEW[view]).length));
     }),
+    voiceApp() ? el('li', {}, leaf({ 'data-view': 'voice', 'aria-current': current(state.onVoice), onclick: () => go({ page: 'voice' }) }, icon('voice'), voiceApp().manifest.name)) : '',
   );
-  const open = state.app ? byId(state.app).manifest.category : state.category;
+  const open = state.app ? byId(state.app).manifest.category : state.onVoice ? 'all' : state.category;
   const here = inView();
   $('#nav-cats').replaceChildren(
     ...state.data.categories.map((c) => {
@@ -182,7 +201,7 @@ function renderNav() {
         class: 'leaf twig',
         'data-cat': c,
         'aria-expanded': String(isOpen),
-        'aria-current': current(!state.app && isOpen),
+        'aria-current': current(onList() && isOpen),
         // A second click closes the branch and shows the whole view again.
         onclick: () => go({ view: state.view, category: isOpen && !state.app ? 'all' : c }),
       };
@@ -378,7 +397,7 @@ function renderApp(a) {
   const notes = [
     m.offlineNote && para('Offline.', m.offlineNote),
     opens && para('Launching.', opens),
-    on && para('Files.', 'The program is in ', el('code', { text: on.path }), on.method === 'reference' ? '. VibeKey links to that folder and does not change it.' : [' and its data is in ', el('code', { text: `Data/${a.id}` }), '. Uninstalling keeps the data.']),
+    on && para('Files.', 'The program is in ', el('code', { text: on.path }), on.method === 'reference' ? '. VibeKey links to that folder and does not change it.' : [m.models ? ' and its models are in ' : ' and its data is in ', el('code', { text: `Data/${a.id}${m.models ? '/models' : ''}` }), m.models ? '. Uninstalling deletes both.' : '. Uninstalling keeps the data.']),
     ...(on?.warnings ?? []).map((w) => para('Note.', w)),
   ].filter(Boolean);
   $('#page').replaceChildren(
@@ -396,6 +415,183 @@ function renderApp(a) {
     ].filter(Boolean),
   );
   return [appEmoji(m)];
+}
+
+// ───────────── rendering: Voice to text ─────────────
+
+const voiceApp = () => apps().find((a) => a.manifest.launch?.kind === 'view' && a.manifest.launch.view === 'voice');
+
+async function loadVoice() {
+  try {
+    voice.status = await api('voice');
+  } catch (e) {
+    toast(e.message, true);
+  }
+  if (state.onVoice) render();
+}
+
+function renderVoice() {
+  const a = voiceApp();
+  const s = voice.status;
+  const ready = a.installed && s?.ready !== false;
+  const button = (id, label, glyph, onclick, style = '', disabled = false) => el('button', { type: 'button', class: `btn ${style}`, id, disabled, onclick }, icon(glyph), label);
+  $('#eyebrow').replaceChildren(el('button', { type: 'button', class: 'link', 'data-act': 'about', onclick: () => go({ app: a.id }) }, a.manifest.name));
+  $('#headline').textContent = ready ? 'Turn a recording into text.' : 'Turn speech into text on this computer.';
+  $('#lede').textContent = 'Works without internet, and recordings never leave this computer. Understands English and 24 other European languages.';
+  $('#lede').hidden = false;
+
+  if (!ready) {
+    const job = state.jobs.has(a.id);
+    const size = s?.downloadBytes ? `, ${fmtBytes(s.downloadBytes)}` : '';
+    $('#head-actions').replaceChildren(button('voice-setup', job ? 'Setting up…' : s && !s.downloadBytes ? 'Set up' : `Download and set up${size}`, 'download', () => startJob(a, 'install'), 'primary', !s || job));
+    const line = (label, text) => el('p', {}, el('b', { text: `${label} ` }), text);
+    $('#page').replaceChildren(
+      ...[
+        jobBlock(a),
+        el(
+          'div',
+          { class: 'prose', id: 'voice-check' },
+          !s
+            ? el('p', { text: 'Looking for speech models on this computer…' })
+            : [
+                s.foundHere ? line('Already here.', `${s.model} is on this computer. VibeKey checks it and copies it into its own folder.`) : line('Speech model.', `None that VibeKey can use was found on this computer, so it downloads ${s.model}.`),
+                s.others.length ? line('Also found.', `${s.others.map((o) => `${o.name} (${fmtBytes(o.size)}, ${o.path})`).join('; ')}. VibeKey leaves ${s.others.length === 1 ? 'it' : 'them'} alone: the format is different.`) : null,
+              ],
+        ),
+      ].filter(Boolean),
+    );
+    return ['🎙️'];
+  }
+
+  const busy = !!voice.doing;
+  const recording = voice.recorder;
+  $('#head-actions').replaceChildren(
+    ...(recording
+      ? [button('voice-stop', `Stop and transcribe, ${clock((Date.now() - recording.since) / 1000)}`, 'stop', finishRecording, 'primary'), button('voice-discard', 'Discard', 'bin', discardRecording, 'ghost')]
+      : [button('voice-file', 'Choose a file', 'file', () => $('#voice-input').click(), 'primary', busy), button('voice-record', 'Record', 'voice', startRecording, '', busy)]),
+  );
+  const input = el('input', { type: 'file', id: 'voice-input', accept: 'audio/*,video/*', hidden: true, 'aria-label': 'Recording', onchange: (e) => e.target.files[0] && transcribeFile(e.target.files[0]) });
+  $('#page').replaceChildren(
+    ...[
+      input,
+      !recording && !busy && !voice.segments && el('p', { class: 'drop', text: 'Or drop an audio or video file anywhere on this page.' }),
+      busy && el('div', { class: 'job', id: 'voice-job' }, el('div', { class: 'bar', role: 'progressbar', 'aria-label': 'Transcribing' }, el('i')), el('p', { class: 'job-text' })),
+      voice.error && el('p', { class: 'failure', role: 'alert', text: voice.error }),
+      el('div', { id: 'voice-result' }),
+    ].filter(Boolean),
+  );
+  paintVoice();
+  return ['🎙️'];
+}
+
+/** Progress and new sentences, without redrawing what is there: someone may be selecting text. */
+function paintVoice() {
+  const job = $('#voice-job');
+  if (job) {
+    const p = voice.progress;
+    const pct = p?.received != null ? Math.min(100, Math.round((p.received / p.total) * 100)) : null;
+    $('.bar', job).classList.toggle('unknown', pct == null);
+    $('i', job).style.width = pct == null ? '' : `${pct}%`;
+    if (pct != null) $('.bar', job).setAttribute('aria-valuenow', pct);
+    $('.job-text', job).replaceChildren(voice.doing === 'read' ? `Reading ${voice.name}…` : pct == null ? `Transcribing ${voice.name}${p ? `, ${clock(p.total)} long` : ''}… ` : `${voice.name}: ${clock(p.received)} of ${clock(p.total)} `, voice.job ? el('button', { type: 'button', class: 'link', id: 'voice-cancel', onclick: stopTranscribing }, 'Stop') : '');
+  }
+  const result = $('#voice-result');
+  if (!result || !voice.segments || (voice.doing && !voice.segments.length)) return;
+  if (!result.firstChild) {
+    const head = el('h2', { class: 'section', text: voice.name });
+    const tools = el('div', { class: 'actions', id: 'voice-tools' });
+    result.append(head, tools, el('div', { class: 'transcript', id: 'transcript' }));
+  }
+  const text = paragraphs(voice.segments);
+  const shown = $('#transcript');
+  text.forEach((t, i) => {
+    const p = shown.children[i] ?? shown.appendChild(el('p'));
+    if (p.textContent !== t) p.textContent = t;
+  });
+  if (voice.doing || $('#voice-tools').firstChild) return;
+  if (!text.length) return void shown.replaceChildren(el('p', { class: 'dim', text: 'No speech was found in this recording.' }));
+  const base = voice.name.replace(/\.[^.]+$/, '') || 'recording';
+  const tool = (label, glyph, onclick) => el('button', { type: 'button', class: 'btn small', onclick }, icon(glyph), label);
+  $('#voice-tools').append(
+    tool('Copy', 'copy', async () => {
+      try {
+        await navigator.clipboard.writeText(text.join('\n\n'));
+        toast('Copied');
+      } catch {
+        getSelection().selectAllChildren(shown);
+        toast('The text is selected. Press Ctrl+C to copy it.');
+      }
+    }),
+    tool('Save text', 'download', () => save(`${base}.txt`, `${text.join('\n\n')}\n`)),
+    tool('Save subtitles', 'download', () => save(`${base}.srt`, subtitles(voice.segments))),
+  );
+}
+
+function save(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  el('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+async function transcribeFile(file, name = file.name) {
+  if (voice.doing) return toast('Wait for the current recording to finish, or stop it.', true);
+  Object.assign(voice, { name, doing: 'read', job: null, progress: null, segments: null, error: null });
+  if (state.onVoice) render();
+  try {
+    const body = (await toWav(file)) ?? file;
+    const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'x-vibekey': '1', 'content-type': 'application/octet-stream' }, body });
+    const started = await res.json();
+    if (!res.ok) throw new Error(started.error);
+    Object.assign(voice, { doing: 'listen', job: started.id, segments: [] });
+    if (state.onVoice) render();
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 350));
+      const job = await api(`jobs/${started.id}`);
+      voice.progress = job.progress ?? null;
+      voice.segments = job.transcript?.segments ?? [];
+      if (job.status === 'error') throw new Error(job.error);
+      if (job.status === 'done') break;
+      paintVoice();
+    }
+    note(voiceApp()?.manifest.name ?? 'Voice to text', `Transcribed ${name}`);
+  } catch (e) {
+    if (e.message !== 'Stopped.') voice.error = e.message;
+    if (!voice.segments?.length) voice.segments = null;
+  }
+  voice.doing = null;
+  voice.job = null;
+  if (state.onVoice) render();
+}
+
+const stopTranscribing = () => voice.job && api(`transcribe-stop/${voice.job}`, { method: 'POST', body: {} }).catch((e) => toast(e.message, true));
+
+async function startRecording() {
+  voice.error = null;
+  try {
+    voice.recorder = await record();
+    voice.segments = null;
+    const tick = setInterval(() => {
+      if (!voice.recorder) return clearInterval(tick);
+      const b = $('#voice-stop');
+      if (b) b.lastChild.textContent = `Stop and transcribe, ${clock((Date.now() - voice.recorder.since) / 1000)}`;
+    }, 500);
+  } catch (e) {
+    voice.error = e.message;
+  }
+  render();
+}
+
+async function finishRecording() {
+  const r = voice.recorder;
+  voice.recorder = null;
+  const when = new Date().toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/:/g, '.');
+  await transcribeFile(await r.stop(), `Recording ${when}`);
+}
+
+function discardRecording() {
+  voice.recorder.cancel();
+  voice.recorder = null;
+  render();
 }
 
 // ───────────── rendering: the page as a whole ─────────────
@@ -421,13 +617,16 @@ function render() {
   const same = f?.id ? `#${CSS.escape(f.id)}` : key && `${inCard ? `.card[data-id="${CSS.escape(inCard)}"] ` : ''}[data-${key}="${CSS.escape(f.dataset[key])}"]`;
 
   const a = state.app ? byId(state.app) : null;
-  document.title = a ? `${a.manifest.name} · VibeKey` : 'VibeKey';
-  document.body.classList.toggle('on-app', !!a);
-  $('#grid').hidden = !!a;
-  $('#page').hidden = !a;
-  if (a) $('#empty').hidden = true;
+  if (!voiceApp()) state.onVoice = false;
+  const list = onList();
+  const title = a?.manifest.name ?? (state.onVoice ? voiceApp().manifest.name : null);
+  document.title = title ? `${title} · VibeKey` : 'VibeKey';
+  document.body.classList.toggle('on-app', !list);
+  $('#grid').hidden = !list;
+  $('#page').hidden = list;
+  if (!list) $('#empty').hidden = true;
   renderNav();
-  const emoji = a ? renderApp(a) : renderList();
+  const emoji = a ? renderApp(a) : state.onVoice ? renderVoice() : renderList();
   renderStatus();
   renderLog();
   drawHero(emoji);
@@ -447,6 +646,11 @@ function renderStatus() {
   $('#kit-dot').className = `dot${have && have === all ? ' ok' : ''}`;
   $('#kit-word').textContent = have === all ? 'Complete' : have ? 'Incomplete' : 'Not installed';
   $('#kit-summary').textContent = `${have} of ${all} installed`;
+  const v = voiceApp();
+  $('#status-voice').hidden = !v;
+  $('#voice-dot').className = `dot${v?.installed ? ' ok' : ''}`;
+  $('#voice-word').textContent = voice.doing ? 'Working' : v?.installed ? 'Ready' : 'Set up';
+  $('#voice-detail').textContent = v?.installed ? 'Drop in a recording, or speak' : 'Not set up yet';
 }
 
 function renderLog() {
@@ -496,6 +700,7 @@ async function run(fn) {
 }
 
 async function launch(a) {
+  if (a.manifest.launch?.kind === 'view') return go({ page: a.manifest.launch.view });
   const { name } = a.manifest;
   try {
     const plan = await api(`launch/${a.id}`, { method: 'POST' });
@@ -517,7 +722,7 @@ const change = (a, action) =>
   });
 
 async function doRemove(a) {
-  if (confirm(`Uninstall ${a.manifest.name}? Your data in Data/${a.id}/ is kept.`)) await change(a, 'remove');
+  if (confirm(`Uninstall ${a.manifest.name}? ${a.manifest.models ? 'Its downloaded models are deleted too.' : `Your data in Data/${a.id}/ is kept.`}`)) await change(a, 'remove');
 }
 
 async function startJob(a, kind) {
@@ -565,6 +770,7 @@ async function followJob(appId, cur, name) {
       for (const w of r?.warnings ?? []) if (/not found/.test(w)) toast(w, true);
     }
     await refresh();
+    if (state.onVoice) await loadVoice();
   } catch (e) {
     state.jobs.delete(appId);
     toast(e.message, true);
@@ -733,12 +939,12 @@ document.addEventListener('keydown', (e) => {
       clearSearch();
       $('#search').blur();
       render();
-    } else if (state.app) toList();
+    } else if (!onList()) toList();
   }
 });
 $('#search').addEventListener('input', (e) => {
   state.query = e.target.value;
-  if (state.app) toList(); // results are a list, so leave the app's page
+  if (!onList()) toList(); // results are a list, so leave this page
   else render();
 });
 window.addEventListener('hashchange', readAddress);
@@ -763,6 +969,17 @@ document.addEventListener('themechange', syncTheme);
 syncTheme();
 
 $('#btn-check').addEventListener('click', checkUpdates);
+$('#btn-voice').addEventListener('click', () => go({ page: 'voice' }));
+document.addEventListener('dragover', (e) => {
+  if (state.onVoice && e.dataTransfer?.types.includes('Files')) e.preventDefault();
+});
+document.addEventListener('drop', (e) => {
+  const file = e.dataTransfer?.files[0];
+  if (!state.onVoice || !file) return;
+  e.preventDefault();
+  if ($('#voice-input')) void transcribeFile(file);
+  else toast('Set up Voice to text first.', true);
+});
 $('#btn-kit').addEventListener('click', () => go({ view: 'kit' }));
 $('#btn-health').addEventListener('click', openHealth);
 $('#log-clear').addEventListener('click', () => {

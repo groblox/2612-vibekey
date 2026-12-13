@@ -21,6 +21,8 @@ The server and the CLI are thin front ends over one `Engine`. All state is files
 | `core/launch.ts` | Starts programs, terminals, browser pages |
 | `core/github.ts` | API client with ETag cache, token handling, downloads |
 | `core/extract.ts` | zip, tar (gz, bz2), dmg, msi, gzip; all the archive safety rules |
+| `core/models.ts` | Large model files: finding copies on the computer, checking and listing them |
+| `core/voice.ts` | Speech to text |
 | `core/paths.ts` | Root detection, folder layout, path safety |
 | `core/gitguard.ts` | Keeps local edits safe on git update and rollback |
 | `core/inspect.ts` | "Add from GitHub": guesses a manifest from a repository |
@@ -63,7 +65,9 @@ Downloads have no overall time limit; they stop after 60 seconds without data. O
 | `github-installer` | release tag | the tag differs |
 | `local-app` | n/a | never |
 
-Unpacking depends on the file name: `.zip`, `.tar`, `.tar.gz`; `.dmg` (Mac only); `.tar.bz2` (Mac only, via `/usr/bin/bunzip2`); `.msi` (Windows only, `msiexec /a`, which lays out files and registers nothing); anything that is not an archive is copied as a single executable.
+Unpacking depends on the file name: `.zip`, `.tar`, `.tar.gz`; `.tar.bz2` (turned into a plain tar by `bunzip2`, or on Windows by its own `tar.exe`, then unpacked under the same rules); `.dmg` (Mac only); `.msi` (Windows only, `msiexec /a`, which lays out files and registers nothing); anything that is not an archive is copied as a single executable.
+
+**Models** (`models.ts`) are put in `Data/<id>/models/` before the program is swapped in, so "installed" means it works offline. They are verified, copied from another app's folder, or downloaded. Looking is read-only, limited to known folders, six levels and 20,000 entries each. Health compares sizes; an install compares hashes and repairs.
 
 **Rollback** swaps the current and `.rollback` folders, so running it again goes forward. `persist` paths are exchanged between the two: the newest stay in use and the older copy stays in `.rollback`. For git installs it moves to the previous commit instead.
 
@@ -81,6 +85,7 @@ Unpacking depends on the file name: `.zip`, `.tar`, `.tar.gz`; `.dmg` (Mac only)
 | `command` | A bare command such as `npm`, run in the app folder |
 | `static` | Served at `/app/<id>/` under a `sandbox` CSP, or with `isolated: true` on its own port |
 | `url` | Open in the browser |
+| `view` | A page of the launcher that drives the program at `path` (Voice to text) |
 
 - With `openUrl`, a page that already answers is just opened, so a second server is not started. Otherwise VibeKey starts the program and opens the page when it answers.
 - The environment is the launcher's own, plus `VIBEKEY_*`, plus the manifest's `env`.
@@ -89,6 +94,15 @@ Unpacking depends on the file name: `.zip`, `.tar`, `.tar.gz`; `.dmg` (Mac only)
 - On Windows, console programs run via `start … cmd /k`, which also raises the administrator prompt for programs that ask for it. That window keeps the app folder busy until it is closed.
 
 Ports: launcher 4490; isolated static apps 4600–4899 (stable per app, so browser storage persists); Kiwix 8791, llama.cpp 8792, Jardin 8793.
+
+## Voice to text
+
+`voice.ts` runs sherpa-onnx's `sherpa-onnx-vad-with-offline-asr`: a small model cuts the recording at pauses and Parakeet turns each piece into text, so memory use does not grow with length (about 1 GB). One recording at a time.
+
+- The browser decodes the file or microphone recording to 16 kHz mono WAV (`ui/voice.js`) and posts it. What it cannot decode is sent as it is and goes through FFmpeg, which may only open local files.
+- The recording sits in `Data/<id>/.tmp/` and is deleted when done. Leftovers from a crash go after a day. Transcripts stay in memory only.
+- The program is started in `Data/<id>` with relative paths, because it does not handle every character a root path may contain.
+- It buffers its output when piped, so text and progress arrive in steps of about 4 KB.
 
 ## HTTP API
 
@@ -108,6 +122,9 @@ Served by `server.ts`. Every `POST` needs the header `X-VibeKey: 1`.
 | POST | `/api/pin/<id>` | `{pinned}` |
 | POST | `/api/catalogs` | `{name, enabled}` |
 | POST | `/api/inspect`, `/api/add` | Add from GitHub |
+| GET | `/api/voice` | Is speech to text ready, and what a set-up would use |
+| POST | `/api/transcribe` | The body is the recording. Starts a job with a `transcript` |
+| POST | `/api/transcribe-stop/<job>` | |
 
 Jobs are held in memory, the newest 100.
 
@@ -130,6 +147,7 @@ No framework and no build step.
 | `app.js` | Fetches `/api/state` and redraws; focus is put back on the control that was used. Job progress is painted in place |
 | `glyphs.js` | A line drawing and an emoji per app id, with a fallback per category. A new app works without one |
 | `halftone.js` | Draws those emoji as the dotted picture on a canvas, once per page, size and theme |
+| `voice.js` | Recording, decoding to WAV, paragraphs and subtitles for the Voice to text page |
 | `theme.js` | Sets light or dark before the first paint. Follows the system until a choice is stored in the browser |
 
 The open list, category or app is in the address (`#/installed`, `#/discover/Network`, `#/app/jq`), so Back and reload work. `/api/state` includes running jobs, so a reloaded page keeps following an install.

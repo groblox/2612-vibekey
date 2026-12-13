@@ -20,8 +20,8 @@ const TARGETS = [['win32', 'x64'], ['darwin', 'arm64'], ['darwin', 'x64']] as co
 const here = entries.filter((m) => forPlatform(m));
 
 describe('starter catalog vs. live GitHub API', () => {
-  it('has 27 entries', () => {
-    expect(entries).toHaveLength(27);
+  it('has 28 entries', () => {
+    expect(entries).toHaveLength(28);
   });
 
   const checkRepo = async (m: PackageManifest, license: boolean) => {
@@ -46,6 +46,11 @@ describe('starter catalog vs. live GitHub API', () => {
           const res = await fetch(m.url, { method: 'HEAD', redirect: 'follow' });
           expect(res.status, m.url).toBe(200);
           expect(Number(res.headers.get('content-length'))).toBeGreaterThan(100_000);
+          for (const s of m.models ?? []) {
+            const model = await fetch(s.url, { method: 'HEAD', redirect: 'follow' });
+            expect(model.status, s.url).toBe(200);
+            expect(Number(model.headers.get('content-length')), s.name).toBe(s.size);
+          }
         });
         continue;
       }

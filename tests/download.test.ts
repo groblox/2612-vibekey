@@ -103,12 +103,13 @@ describe('download packages', () => {
     expect(engine.getInstalled('maps')?.version).toBe('1.0');
   });
 
-  it.skipIf(process.platform === 'win32')('unpacks a .tar.bz2 for macOS', async () => {
+  it('unpacks a .tar.bz2 with the system\'s own program', async () => {
     const tar = makeTar([{ name: 'disk-1/' }, { name: 'disk-1/scan', data: '#!/bin/sh\n', mode: 0o755 }]);
-    const bz = execFileSync('bzip2', ['-c'], { input: tar });
+    const windows = process.platform === 'win32';
+    const bz = windows ? execFileSync(path.join(process.env.SystemRoot!, 'System32', 'tar.exe'), ['-cjf', '-', '@-'], { input: tar }) : execFileSync('bzip2', ['-c'], { input: tar });
     mock.add({ full_name: 'acme/disk', releases: [{ tag: 'v1', assets: [{ name: 'disk.tar.bz2', data: bz }] }] });
     const m = download({ id: 'disk', url: `${mock.base}/download/acme/disk/v1/disk.tar.bz2`, sha256: sha(bz), launch: { kind: 'exe', path: 'scan' } });
-    const engine = makeEngine(makeRoot([m]), mock, { platform: 'darwin' });
+    const engine = makeEngine(makeRoot([m]), mock);
     await engine.install('disk');
     expect(fs.readFileSync(path.join(engine.paths.apps, 'disk', 'scan'), 'utf8')).toContain('#!/bin/sh');
   });

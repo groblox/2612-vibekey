@@ -9,7 +9,7 @@ import { defaultSpawner, prependPath, shellCommand, type Spawner } from './proc.
 
 export interface LaunchPlan {
   id: string;
-  kind: 'exe' | 'command' | 'static' | 'url';
+  kind: 'exe' | 'command' | 'static' | 'url' | 'view';
   /** Human-readable summary of what gets started. */
   description: string;
   file?: string;
@@ -210,6 +210,14 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
         url = `${await ctx.serveIsolated(id, appRoot)}/${rel === 'index.html' ? '' : rel}`;
       }
       const plan: LaunchPlan = { id, kind: 'static', description: `open ${rel} in your browser`, file, url, started: false };
+      if (ctx.dryRun) return plan;
+      openExternal(url, spawner);
+      return { ...plan, started: true };
+    }
+    case 'view': {
+      if (!ctx.serverBase) throw new Error(`${m.name} is a page of the launcher. Start \`vibekey ui\`${launch.view === 'voice' ? ', or use `vibekey transcribe <file>`' : ''}.`);
+      const url = `${ctx.serverBase}/#/${launch.view}`;
+      const plan: LaunchPlan = { id, kind: 'view', description: `open ${m.name}`, url, started: false };
       if (ctx.dryRun) return plan;
       openExternal(url, spawner);
       return { ...plan, started: true };

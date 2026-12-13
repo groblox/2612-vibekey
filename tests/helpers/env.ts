@@ -38,7 +38,7 @@ export function makeEngine(root: string, mock?: MockGithub, opts: Partial<Engine
     noGhFallback: true,
     cacheFile: path.join(root, 'Data', '.vibekey', 'cache', 'etags.json'),
   });
-  return new Engine({ root, github, renameRetryMs: 5, ...opts });
+  return new Engine({ root, github, renameRetryMs: 5, modelPlaces: [], ...opts });
 }
 
 export const releaseManifest = (over: Record<string, unknown> = {}): PackageManifest =>
