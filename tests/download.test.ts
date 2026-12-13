@@ -110,7 +110,7 @@ describe('download packages', () => {
     const m = download({ id: 'disk', url: `${mock.base}/download/acme/disk/v1/disk.tar.bz2`, sha256: sha(bz), launch: { kind: 'exe', path: 'scan' } });
     const engine = makeEngine(makeRoot([m]), mock, { platform: 'darwin' });
     await engine.install('disk');
-    expect(fs.readFileSync(path.join(engine.paths.root, engine.paths.apps, 'disk', 'scan'), 'utf8')).toContain('#!/bin/sh');
+    expect(fs.readFileSync(path.join(engine.paths.apps, 'disk', 'scan'), 'utf8')).toContain('#!/bin/sh');
   });
 });
 
