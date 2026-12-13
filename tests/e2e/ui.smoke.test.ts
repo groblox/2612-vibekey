@@ -175,6 +175,13 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     manifest.method = 'zipball'; // the manifest is editable; avoid cloning from github.com in a hermetic test
     await page.locator('#add-manifest').fill(JSON.stringify(manifest, null, 2));
     await page.screenshot({ path: path.join(shots, 'add-modal.png') });
+    // Let the install finish before the page hears back, so that its result has to be asked for.
+    await page.route('**/api/add', async (route) => {
+      const response = await route.fetch();
+      await expect.poll(() => fs.existsSync(path.join(root, APPS, 'site', 'index.html'))).toBe(true);
+      await new Promise((r) => setTimeout(r, 300));
+      await route.fulfill({ response });
+    });
     await page.locator('#add-install').click();
     await pw(page.locator('#dlg-add')).not.toBeVisible();
     const site = page.locator('.card[data-id="site"]');

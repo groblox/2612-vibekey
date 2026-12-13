@@ -656,7 +656,9 @@ async function saveManifest(install) {
     const r = await api('add', { method: 'POST', body: { manifest, install } });
     $('#dlg-add').close();
     toast(`${r.manifest.name} added to your catalog`);
-    await refresh(); // also starts following the install
+    // Followed from here, not from the refreshed state: a quick install is over by then.
+    if (r.job) void trackJob(r.manifest.id, r.job.id, r.manifest.name);
+    await refresh();
     go({ app: r.manifest.id });
   } catch (e) {
     err.textContent = e.message;
