@@ -96,7 +96,9 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 
 ## What has been verified
 
-**Automated:** 363 tests pass with 3 skipped on the development PC; CI runs them on three systems. The live test (91 checks) passed. CI installed every public tool on Apple Silicon, Intel Mac and Windows runners on the last pull request.
+**Automated:** 363 tests pass with 3 skipped on the development PC. The live test (91 checks) passed. CI passed in full for #24: the tests on three systems, and on Windows and both kinds of Mac a real install of every public tool and over 100 real conversions each.
+
+**CI did not run for Picture ID (#25).** GitHub refused to start the jobs because of a payment problem or spending limit on the account. Its tests and its real install, download included, passed on the development PC only. Run the checks again before merging.
 
 **By hand, on one Windows 11 PC:**
 
@@ -112,6 +114,7 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 
 **Never verified:**
 
+- Picture ID on any Mac.
 - Anything on a Mac by a person. CI checks installation, not use.
 - Recovering files or repairing a partition.
 - Printing on paper through VibeKey's copy of the printer tool.
@@ -150,4 +153,5 @@ Roughly in order of how much they would hurt.
 - TestDisk and PhotoRec raise an administrator prompt. `__COMPAT_LAYER=RunAsInvoker` suppresses it for a version check.
 - Some tests are skipped on Windows (symlinks, disk images), so a mistake there appears only in CI.
 - llama.cpp and calibre release often, so `test:live` can start failing because a file was renamed upstream. Update the pattern and the snapshot in `tests/assets.test.ts`.
+- CI for one pull request uses a lot of paid minutes, as the repository is private and GitHub counts Mac minutes several times over. Push finished work rather than every step.
 - `install-smoke` downloads every public tool, so a slow or unavailable upstream can fail a pull request that did not cause it.
