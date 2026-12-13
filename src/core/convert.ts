@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findByGlob, type Engine } from './engine.js';
 import { systemTar } from './extract.js';
+import { discard } from './paths.js';
 
 // Converts files by driving portable tools of the catalog. Which tool does what is the table RULES below; a tool
 // is only needed (and only then installed) for the conversions that use it.
@@ -171,7 +172,7 @@ export class Converter {
       if (opts.signal?.aborted) throw new Error('Stopped.');
       throw e;
     } finally {
-      fs.rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      await discard(work);
     }
   }
 

@@ -10,7 +10,7 @@ import { Converter, extensionOf, type RunTool } from '../core/convert.js';
 import { inspectGithub } from '../core/inspect.js';
 import { folderCommand, launchApp, openFolder, type LaunchContext } from '../core/launch.js';
 import { CATEGORIES } from '../core/manifest.js';
-import { programDir } from '../core/paths.js';
+import { discard, programDir } from '../core/paths.js';
 import { defaultSpawner } from '../core/proc.js';
 import { tempRecording, transcribe, voiceStatus, type Segment, type TranscribeOptions } from '../core/voice.js';
 import { HttpError, serveIsolated, serveStatic, type IsolatedApp } from '../core/staticserve.js';
@@ -196,7 +196,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       'Another recording is being transcribed. Wait for it to finish, or stop it.',
       () => {
         const file = tempRecording(engine);
-        return received(req, file, () => fs.rmSync(file, { force: true, maxRetries: 5, retryDelay: 100 }));
+        return received(req, file, () => void discard(file));
       },
       async (file, signal, progress, job) => {
         const segments: Segment[] = [];
@@ -224,7 +224,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       'Another file is being converted. Wait for it to finish, or stop it.',
       () => {
         const dir = converter.workDir();
-        return received(req, path.join(dir, 'upload'), () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+        return received(req, path.join(dir, 'upload'), () => void discard(dir));
       },
       async (file, signal, progress, job) => {
         const made = await converter.convert(file, name, to, { signal, onProgress: (done) => progress({ phase: 'setup', received: done, total: 1 }) });
