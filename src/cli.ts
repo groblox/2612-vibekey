@@ -10,6 +10,7 @@ import { launchApp, openFolder, browserCommand } from './core/launch.js';
 import { detectRoot } from './core/paths.js';
 import { serveIsolated } from './core/staticserve.js';
 import { defaultSpawner } from './core/proc.js';
+import { Pictures } from './core/picture.js';
 import { transcribe } from './core/voice.js';
 import { startServer } from './server/server.js';
 
@@ -34,6 +35,8 @@ Usage: vibekey [--root <dir>] <command> [options]
   launch <id>                     start an installed app
   open <id>                       open an app's folder
   transcribe <file> [--json]      turn a recording into text (--json adds times)
+  identify <picture> [--ask <question> | --find <thing>] [--json]
+                                  say what is in a picture, answer a question, or find something
   convert <file…> --to <format> [--out <folder>]
                                   the result goes beside the file unless --out is given
   add-github <owner/repo|url> [--save] [--install] [--json]
@@ -136,6 +139,8 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
         'no-open': { type: 'boolean' },
         to: { type: 'string' },
         out: { type: 'string' },
+        ask: { type: 'string' },
+        find: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -283,6 +288,25 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
         const r = await transcribe(engine, file, json ? {} : { onSegment: (s) => io.out(s.text) });
         if (json) io.out(JSON.stringify(r, null, 2));
         else if (!r.segments.length) io.err('No speech was found.');
+        return 0;
+      }
+      case 'identify': {
+        const file = path.resolve(need('picture')[0]!);
+        if (!fs.existsSync(file)) throw new Error(`No such file: ${file}`);
+        const pictures = new Pictures(engine);
+        const ready = await pictures.prepare(file);
+        try {
+          const a = await pictures.ask(ready.file, v.find ? { kind: 'find', text: v.find } : v.ask ? { kind: 'ask', text: v.ask } : { kind: 'name' });
+          if (json) io.out(JSON.stringify(a.boxes ? { boxes: a.boxes } : a, null, 2));
+          else if (!a.boxes) io.out(a.text);
+          else {
+            io.out(`${a.boxes.length} found${a.boxes.length ? ' (left, top, right, bottom, in percent of the picture)' : ''}`);
+            for (const b of a.boxes) io.out(`  ${b.map((n) => Math.round(n * 100)).join(', ')}`);
+          }
+        } finally {
+          ready.clean();
+          await pictures.close();
+        }
         return 0;
       }
       case 'convert': {

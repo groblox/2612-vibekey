@@ -11,12 +11,15 @@ import { inspectGithub } from '../core/inspect.js';
 import { folderCommand, launchApp, openFolder, type LaunchContext } from '../core/launch.js';
 import { CATEGORIES } from '../core/manifest.js';
 import { discard, programDir } from '../core/paths.js';
+import { Pictures, type Answer, type PicturesOptions, type Question } from '../core/picture.js';
 import { defaultSpawner } from '../core/proc.js';
 import { tempRecording, transcribe, voiceStatus, type Segment, type TranscribeOptions } from '../core/voice.js';
+import { setupStatus, viewApp } from '../core/viewapp.js';
 import { HttpError, serveIsolated, serveStatic, type IsolatedApp } from '../core/staticserve.js';
 
 /** Jobs about a person's own file. */
-type Work = 'transcribe' | 'convert';
+const WORK = ['transcribe', 'convert', 'picture'] as const;
+type Work = (typeof WORK)[number];
 
 export interface Job {
   id: string;
@@ -29,6 +32,8 @@ export interface Job {
   transcript?: { segments: Segment[]; seconds?: number };
   /** What a conversion made: one file, or a folder of them. */
   made?: { name: string; size?: number; files?: number };
+  /** What is in a picture, as far as the model has got. */
+  answer?: Answer;
   error?: string;
   startedAt: string;
 }
@@ -43,6 +48,8 @@ export interface ServerOptions {
   voiceSpawn?: TranscribeOptions['spawnImpl'];
   /** How the programs that convert files are run; replaced in tests. */
   convertRun?: RunTool;
+  /** How the program that looks at pictures is started; replaced in tests. */
+  pictureSpawn?: PicturesOptions['spawnImpl'];
   /** Called once no window shows the launcher and nothing is being done, or when asked to quit. Absent: run until stopped. */
   onIdle?: () => void;
   idleMs?: number;
@@ -234,6 +241,46 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     );
   };
 
+  const pictures = new Pictures(engine, opts.pictureSpawn ? { spawnImpl: opts.pictureSpawn } : {});
+  const startPicture = (req: http.IncomingMessage, query: URLSearchParams): Promise<Job> => {
+    const kind = query.has('find') ? 'find' : query.has('ask') ? 'ask' : 'name';
+    const text = kind === 'name' ? '' : query.get(kind)!.trim().slice(0, 2000);
+    if (kind !== 'name' && !text) throw new HttpError(400, 'Write a question, or what to look for');
+    const question: Question = kind === 'name' ? { kind } : { kind, text };
+    return startWork(
+      'picture',
+      'VibeKey is still looking at another picture. Wait for it to finish, or stop it.',
+      () => {
+        const file = pictures.scratch();
+        return received(req, file, () => void discard(file));
+      },
+      async (file, signal, _progress, job) => {
+        job.answer = await pictures.ask(file, question, { signal, onText: (text) => (job.answer = { text }) });
+      },
+    );
+  };
+
+  /** The picture as a JPEG or PNG, for kinds that the browser cannot show by itself. */
+  const readPicture = async (req: http.IncomingMessage, res: http.ServerResponse, name: string): Promise<void> => {
+    const dir = converter.workDir();
+    const clean = () => void discard(dir);
+    const { file } = await received(req, path.join(dir, 'upload'), clean);
+    try {
+      const ready = await pictures.prepare(file, name);
+      const bytes = fs.readFileSync(ready.file);
+      ready.clean();
+      res.writeHead(200, { 'content-type': bytes[0] === 0xff ? 'image/jpeg' : 'image/png', 'cache-control': 'no-store' });
+      res.end(bytes);
+    } finally {
+      clean();
+    }
+  };
+
+  /** Windows cannot replace or delete a program while it runs. */
+  const release = async (id: string): Promise<void> => {
+    if (id === '*' || id === viewApp(engine, 'picture')?.id) await pictures.close();
+  };
+
   const state = () => {
     const apps = engine.listApps();
     return {
@@ -260,7 +307,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       catalogErrors: engine.catalogErrors,
       lastCheckedAt: engine.lastCheckedAt ?? null,
       // So a page opened (or reloaded) during an install can follow it.
-      jobs: [...jobs.values()].filter((j) => j.status === 'running' && j.kind !== 'transcribe' && j.kind !== 'convert'),
+      jobs: [...jobs.values()].filter((j) => j.status === 'running' && !(WORK as readonly string[]).includes(j.kind)),
       root: engine.paths.root,
       standalone: !!opts.onIdle,
     };
@@ -296,6 +343,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         case 'voice':
           return send(res, 200, await voiceStatus(engine));
+        case 'picture': {
+          const { found: _found, ...status } = await setupStatus(engine, 'picture');
+          return send(res, 200, status);
+        }
         case 'convert':
           return send(res, 200, converter.table());
         case 'converted': {
@@ -321,6 +372,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (method !== 'POST') throw new HttpError(405, 'Method not allowed');
     if (head === 'transcribe') return send(res, 202, await startTranscription(req));
     if (head === 'convert') return send(res, 202, await startConversion(req, url.searchParams));
+    if (head === 'picture') return send(res, 202, await startPicture(req, url.searchParams));
+    if (head === 'picture-read') return readPicture(req, res, url.searchParams.get('name') ?? '');
     const body = await readJson(req);
     const needId = (): string => {
       if (!arg) throw new HttpError(400, 'Missing package id');
@@ -328,14 +381,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     };
     switch (head) {
       case 'install':
-        return send(res, 202, startJob('install', needId(), async (p) => [await engine.install(needId(), p)]));
+        return send(res, 202, startJob('install', needId(), async (p) => (await release(needId()), [await engine.install(needId(), p)])));
       case 'update':
-        return send(res, 202, startJob('update', needId(), async (p) => [await engine.update(needId(), p)]));
+        return send(res, 202, startJob('update', needId(), async (p) => (await release(needId()), [await engine.update(needId(), p)])));
       case 'update-all':
-        return send(res, 202, startJob('update-all', '*', (p) => engine.updateAll((_id, pr) => p(pr))));
+        return send(res, 202, startJob('update-all', '*', async (p) => (await release('*'), engine.updateAll((_id, pr) => p(pr)))));
       case 'rollback':
+        await release(needId());
         return send(res, 200, await engine.rollback(needId()));
       case 'remove':
+        await release(needId());
         return send(res, 200, await engine.remove(needId(), { purgeData: body.purgeData === true }));
       case 'check-updates': {
         const results = await engine.checkUpdates({ catalog: body.catalog === true });
@@ -450,6 +505,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     close: async () => {
       clearInterval(watch);
       for (const w of working.values()) w.stop.abort();
+      await pictures.close();
       for (const app of isolated.values()) await app.then((a) => a.close()).catch(() => undefined);
       await new Promise<void>((resolve) => {
         server.closeAllConnections?.();

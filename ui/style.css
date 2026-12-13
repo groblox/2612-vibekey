@@ -177,7 +177,7 @@ code { padding: 1px 5px; border-radius: 3px; background: var(--hi); font: .86em 
 
 /* ---- Middle: Voice to text ---- */
 .drop { padding: 30px 20px; border: 1px dashed var(--faint); border-radius: 6px; color: var(--dim); text-align: center; }
-#voice-result .section { margin: 0 0 10px; text-transform: none; letter-spacing: 0; font-size: .92rem; overflow-wrap: anywhere; }
+#voice-result .section { display: block; margin: 0 0 10px; text-transform: none; letter-spacing: 0; font-size: .92rem; overflow-wrap: anywhere; }
 .transcript { max-width: 68ch; font-size: 1.06rem; line-height: 1.65; }
 .transcript p { margin-bottom: 1em; overflow-wrap: anywhere; }
 #voice-tools { margin: 0 0 18px; }
@@ -194,6 +194,19 @@ code { padding: 1px 5px; border-radius: 3px; background: var(--hi); font: .86em 
 .file .size { color: var(--dim); font-variant-numeric: tabular-nums; }
 .file > :nth-child(4) { justify-self: end; }
 .file :is(.bar, .failure) { grid-column: 2 / -1; }
+
+/* ---- Middle: Picture ID ---- */
+.shot { position: relative; width: fit-content; max-width: 100%; margin: 0 0 20px; }
+.shot img { display: block; max-width: 100%; max-height: 60vh; border-radius: 4px; }
+.found { position: absolute; border: 2px solid #fff; border-radius: 2px; outline: 2px solid #c4302b; }
+.asking { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+.asking label { flex: 1 0 100%; color: var(--dim); }
+.asking input { flex: 1 1 200px; min-width: 0; min-height: 40px; padding: 0 12px; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); color: var(--ink); font: inherit; }
+.answers { margin-bottom: 24px; border-top: 1px solid var(--rule); }
+.answers li { display: grid; justify-items: start; gap: 6px; padding: 14px 0; border-bottom: 1px solid var(--rule); }
+.answers .job { width: 100%; }
+.question { color: var(--dim); overflow-wrap: anywhere; }
+.answer { max-width: 68ch; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
 
 /* ---- Right: a timeline ---- */
 .rail-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; font: 400 1.16rem var(--sans); letter-spacing: -.012em; }

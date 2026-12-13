@@ -47,7 +47,7 @@ export async function verifiedModel(dir: string, spec: ModelSpec): Promise<strin
   return versions(spec).find((v) => Object.entries(v.files).every(([name, f]) => found.get(name) === f.sha256))?.name ?? null;
 }
 
-/** Folders where speech apps and model tools on this computer keep their downloads. Only these are looked at. */
+/** Folders where speech apps, chat apps and model tools on this computer keep their downloads. Only these are looked at. */
 export function modelPlaces(env: NodeJS.ProcessEnv = process.env, platform: string = process.platform, home: string = os.homedir()): string[] {
   const cache = path.join(home, '.cache');
   const places = [
@@ -57,6 +57,10 @@ export function modelPlaces(env: NodeJS.ProcessEnv = process.env, platform: stri
     path.join(cache, 'sherpa-onnx'),
     path.join(cache, 'torch', 'NeMo'),
     path.join(home, 'Documents', 'huggingface', 'models'),
+    path.join(home, '.lmstudio', 'models'),
+    path.join(cache, 'lm-studio', 'models'),
+    path.join(env.OLLAMA_MODELS ?? path.join(home, '.ollama', 'models'), 'blobs'),
+    env.LLAMA_CACHE ?? path.join(cache, 'llama.cpp'),
     path.join(home, 'Downloads'),
   ];
   const apps = (base: string | undefined, ...names: string[]) => {
@@ -64,10 +68,10 @@ export function modelPlaces(env: NodeJS.ProcessEnv = process.env, platform: stri
   };
   if (platform === 'win32') {
     apps(env.APPDATA, 'com.pais.handy', path.join('Subtitle Edit', 'Whisper'));
-    apps(env.LOCALAPPDATA, 'Buzz', path.join('whisper', 'whisper'));
+    apps(env.LOCALAPPDATA, 'Buzz', 'llama.cpp', path.join('whisper', 'whisper'));
   } else if (platform === 'darwin') {
     apps(path.join(home, 'Library', 'Application Support'), 'com.pais.handy', 'MacWhisper', 'superwhisper', 'FluidAudio', 'com.prakashjoshipax.VoiceInk');
-    apps(path.join(home, 'Library', 'Caches'), 'Buzz');
+    apps(path.join(home, 'Library', 'Caches'), 'Buzz', 'llama.cpp');
   }
   return [...new Set(places)];
 }

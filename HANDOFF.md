@@ -1,6 +1,6 @@
 # Handoff
 
-State of VibeKey as of **2026-12-13**, with pull requests #13, #17, #18, #19, #21 and the file converter stacked on each other and not yet merged. For whoever picks this up next, person or coding agent.
+State of VibeKey as of **2026-12-13**, with pull requests #13, #17, #18, #19, #21, #24 and Picture ID stacked on each other and not yet merged. For whoever picks this up next, person or coding agent.
 
 ## Start here
 
@@ -18,7 +18,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 ## Where things stand
 
 - `main` ends at PR #11. Merge the open pull requests in order, oldest first; each is based on the one before.
-- Catalogs: 31 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
+- Catalogs: 32 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
 - The repository is private.
 
 | Change | PR |
@@ -34,7 +34,8 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | Paper look, app pages, Update all | #18 |
 | Voice to text, `models` in manifests | #19 |
 | One program file for Windows and one for macOS | #21 |
-| Convert files; ImageMagick, Pandoc, LibreOffice; `.7z` and `.tar.xz` packages | closes #22 |
+| Convert files; ImageMagick, Pandoc, LibreOffice; `.7z` and `.tar.xz` packages | #24 |
+| Picture ID: names, questions, "show where" | closes #23 |
 
 ## Decisions, and why
 
@@ -57,6 +58,10 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | sherpa-onnx to run it | Small prebuilt programs for all three systems. whisper.cpp publishes none for the Mac |
 | Models in `Data/`, not `Apps/` | Updates and rollbacks of the program would otherwise copy or lose 670 MB |
 | Convert files drives five known tools | No single program covers pictures, video, documents and e-books well. Each is downloaded only when a conversion needs it, so VibeKey itself does not grow |
+| Qwen3.5 2B for pictures, not SAM 3 | SAM 3, which Spirula Studio uses, outlines a thing you name. It cannot say what a picture shows. On eight pictures Qwen's boxes were about as good, so one model does both jobs |
+| The 2B size, not 4B or 9B | Larger ones were no better at names (below), and the 2B is the only one usable without a graphics card |
+| Picture ID has its own pinned llama.cpp | The llama.cpp entry updates often, and its users may not have it installed. The second copy is small |
+| Picture ID is not in the Power Kit | 2 GB for something that is often wrong about plants and mushrooms does not belong in an emergency kit |
 | Macs convert pictures with the system's `sips` | ImageMagick's "portable" Mac build looks for `libomp` in Homebrew's folder and does not start without it. CI found this |
 | LibreOffice from its download archive, pinned | The normal address loses a version as soon as the next one is out |
 | No UI build step, one runtime dependency | Keeps the folder small and easy to repair offline |
@@ -74,9 +79,26 @@ Words wrong per 100, on 42 minutes of public English recordings, using only the 
 
 Apple's model was not tested here: it needs a Mac.
 
+### Picture models compared
+
+Right names out of 35 research-grade iNaturalist photos (plants, animals, mushrooms; the species has to match) and 17 Wikipedia photos of objects, dishes and landmarks. Seconds per picture are on an RTX 4070 Ti.
+
+| Model | Species | Things | Seconds |
+|---|---|---|---|
+| **Qwen3.5 2B** (Q4_K_M) | 15 | 14 | 0.4 |
+| Qwen3.5 4B | 14 | 14 | 1.3 |
+| Qwen3.5 9B (Q6_K) | 16 | 15 | 2.3 |
+| LFM3-VL 2B | 9 | 11 | |
+| MiniCPM-V 4.7 1B | 6 | 14 | |
+| Gemma 4 E4B | 6 | 9 | |
+
+On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made for species, such as BioCLIP 2, should do much better on nature; that was not tried.
+
 ## What has been verified
 
-**Automated:** 356 tests pass with 3 skipped on the development PC; CI runs them on three systems. The live test (89 checks) passed. CI installed every public tool on Apple Silicon, Intel Mac and Windows runners on the last pull request.
+**Automated:** 363 tests pass with 3 skipped on the development PC. The live test (91 checks) passed. CI passed in full for #24: the tests on three systems, and on Windows and both kinds of Mac a real install of every public tool and over 100 real conversions each.
+
+**CI did not run for Picture ID (#25).** GitHub refused to start the jobs because of a payment problem or spending limit on the account. Its tests and its real install, download included, passed on the development PC only. Run the checks again before merging.
 
 **By hand, on one Windows 11 PC:**
 
@@ -85,12 +107,14 @@ Apple's model was not tested here: it needs a Mac.
 - calibre, TestDisk, QPhotoRec, Jardin, thermal printer status: started. Jardin's page rendered.
 - Voice to text: a fresh install from the launcher, reuse of a model placed in a Hugging Face cache, an MP3, an MKV, a simulated microphone, stopping, copying and subtitles.
 - Convert files: 119 conversions, every format offered for 16 kinds of sample, and an iPhone-type HEIC picture. Each result was recognised by its first bytes; a handful were opened and read.
+- Picture ID: install with the model already on the computer, naming, a question, marking two fawns, a HEIC file, on the graphics card and on the processor alone.
 - The packaged `VibeKey.exe`: start, install, second start, Quit, and ending 12 seconds after its Edge window was closed.
 - Uninstall kept `Data/`.
 - Registry, user environment variables and profile folders compared before and after for the #11 tools: no new entries.
 
 **Never verified:**
 
+- Picture ID on any Mac.
 - Anything on a Mac by a person. CI checks installation, not use.
 - Recovering files or repairing a partition.
 - Printing on paper through VibeKey's copy of the printer tool.
@@ -108,13 +132,14 @@ Roughly in order of how much they would hurt.
 
 1. **The programs are not signed**, so Windows and macOS warn on first start. Removing that needs a paid Apple Developer account and a Windows code-signing certificate.
 2. **A busy port is mistaken for the app** (`launch.ts`): if anything answers on `openUrl`, that page is opened.
-3. **Pinned downloads age silently.** Nothing reports a newer Kiwix, TestDisk, LibreOffice or sherpa-onnx, or a newer Node.js for the product (`scripts/package.mjs`).
+3. **Pinned downloads age silently.** Nothing reports a newer Kiwix, TestDisk, LibreOffice, sherpa-onnx or Picture ID's llama.cpp, or a newer Node.js for the product (`scripts/package.mjs`).
 4. The macOS TestDisk and PhotoRec builds are Intel only and will stop working if Rosetta goes away.
 5. `package.json` says MIT but there is no `LICENSE` file.
 
 ## Possible next steps
 
 - Release: after merging, push a tag such as `v1.0.0`. CI builds and tests both programs and attaches them to a GitHub release.
+- A species model behind Picture ID for plants and animals.
 - Delete or keep the `github-installer` code.
 - Run the offline rehearsal in the README on the real drive, on Windows and on a Mac.
 - Delete merged branches, and any local git worktrees still on them.

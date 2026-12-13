@@ -118,7 +118,7 @@ A folder you already have.
 | `command` | `command` (bare name), `args`, `console`, `openUrl` |
 | `static` | `path`, `isolated` |
 | `url` | `url` |
-| `view` | `view` (only `voice`), `path` of the program that page of the launcher uses |
+| `view` | `view` (`picture` or `voice`), `path` of the program that page of the launcher uses |
 
 - `openUrl` must be a `localhost` or `127.0.0.1` address.
 - `console: true` opens a terminal with the program's folder on `PATH`.

@@ -64,7 +64,7 @@ Also keep in mind that a laptop and a small battery or power station go much fur
 
 ## Using the launcher
 
-**Left:** the find box (press `/`), five lists and the categories. *Favorites* are the apps you starred, *Installed* is what is in the folder, *Discover* is everything available on this system, then *Power Kit* and *Updates*. Below them are two tools of VibeKey's own, [Convert files](#convert-files) and [Voice to text](#voice-to-text). Opening a category shows its apps; a filled dot means installed. The button at the top switches between light and dark; until you press it, VibeKey follows the system.
+**Left:** the find box (press `/`), five lists and the categories. *Favorites* are the apps you starred, *Installed* is what is in the folder, *Discover* is everything available on this system, then *Power Kit* and *Updates*. Below them are three tools of VibeKey's own: [Convert files](#convert-files), [Picture ID](#picture-id) and [Voice to text](#voice-to-text). Opening a category shows its apps; a filled dot means installed. The button at the top switches between light and dark; until you press it, VibeKey follows the system.
 
 **Middle:** the list, with **Install**, **Launch** or **Update** on each card and a star for Favorites. Click a card to open the app's own page:
 
@@ -126,6 +126,7 @@ Also keep in mind that a laptop and a small battery or power station go much fur
 | ImageMagick | W | Picture conversion and editing |
 | Pandoc | W M | Document conversion |
 | LibreOffice | W M | Office suite |
+| [Picture ID](#picture-id) | W M | Says what is in a picture, with [Qwen3.5 2B](https://huggingface.co/Qwen/Qwen3.5-2B) |
 | mpv | W M | Media player |
 | LocalSend | W M | Send files to nearby devices without internet |
 | DOSBox Staging | W M | Run DOS programs and games |
@@ -170,6 +171,19 @@ Then choose or drop in an audio or video file, or press **Record**. The text can
 - On the command line: `vibekey transcribe talk.wav`, or `--json` for times. Files other than 16-bit mono WAV need FFmpeg there.
 - Uninstalling also deletes the model.
 
+### Picture ID
+
+Open **Picture ID** on the left and press the set-up button. VibeKey first looks for the model on this computer (the Hugging Face cache, LM Studio, Ollama, llama.cpp and Downloads) and copies it if the files are exactly right. Otherwise it downloads it: about 2 GB.
+
+Then choose, drop or paste a picture. VibeKey says what it shows. After that you can ask questions about it ("What does the sign say?"), or type a word and press **Show where** to have every one of them marked.
+
+- **It is often wrong, and sounds just as sure when it is.** In a test on 52 photos it named 14 of 17 objects, dishes and landmarks, but only 15 of 35 plants, animals and mushrooms. Never use it to decide what is safe to eat or touch.
+- Everything runs on this computer. With a graphics card an answer takes about a second, without one about 20 seconds or more. The first one is slower because the model has to load.
+- The model stays in memory (about 3 GB) for five minutes after the last question.
+- iPhone (HEIC), camera RAW and Photoshop files need ImageMagick on Windows; a Mac reads them itself.
+- On the command line: `vibekey identify photo.jpg`, with `--ask "…"` for a question or `--find <thing>` for where something is.
+- Uninstalling also deletes the model.
+
 ### Convert files
 
 Open **Convert files** on the left, choose or drop in files, and pick what each kind should become. Results go to `Data/converted/`; the originals are not touched and nothing is overwritten.
@@ -188,7 +202,7 @@ Open **Convert files** on the left, choose or drop in files, and pick what each 
 - Video that only needs another container (MKV to MP4, say) is copied without loss, which takes seconds. Otherwise it is encoded again.
 - PDF to Word or text is a best guess: a PDF does not store paragraphs or tables. Scanned pages have no text to convert.
 - A spreadsheet with several sheets, or a PDF turned into pictures, gives a folder of files.
-- On a Mac, pictures go through the system's own converter. Nothing is downloaded, and they can become JPG, PNG, GIF, TIFF, BMP or PDF. ImageMagick's Mac build is not used because it only runs where Homebrew is installed.
+- On a Mac, pictures go through the system's own converter. Nothing is downloaded, and they can become JPG, PNG, GIF, TIFF, BMP or PDF. SVG drawings cannot be converted there. ImageMagick's Mac build is not used because it only runs where Homebrew is installed.
 - On the command line: `vibekey convert photo.heic --to jpg`. The result goes beside the file, or into `--out <folder>`.
 
 ### Recovering a damaged drive (PhotoRec, TestDisk)
@@ -285,6 +299,7 @@ install <id…>       update <id…> | --all
 rollback <id>       remove <id> [--purge]     --purge also deletes Data/<id>/
 launch <id>         open <id>                 open = show the app's folder
 transcribe <file> [--json]                    recording to text
+identify <picture> [--ask <question> | --find <thing>] [--json]
 convert <file…> --to <format> [--out <dir>]   without --to, lists the formats
 add-github <owner/repo|url> [--save] [--install] [--json]
 pin <id> | unpin <id>
@@ -316,7 +331,7 @@ Install warnings are recorded in `Apps/<id>/.vibekey.json`. `health` lists broke
 ## Limits
 
 - **"Portable" means VibeKey and its own files.** VibeKey writes nothing to the Windows Registry or system folders, but it cannot control what every program does. Arduino IDE keeps board packages in your user profile, some tools use the system temp folder, Mac apps may use `~/Library`, and chat history from web tools stays in your browser. Only some tools have been checked.
-- **Kiwix, PhotoRec, TestDisk, LibreOffice and Voice to text are pinned versions.** They change only when the catalog is edited.
+- **Kiwix, PhotoRec, TestDisk, LibreOffice, Picture ID and Voice to text are pinned versions.** They change only when the catalog is edited.
 - **It is not a sandbox.** Setup steps and installed programs run with your permissions.
 - **macOS has had less testing** than Windows: automated installs only, no hands-on use.
 

@@ -1,4 +1,4 @@
-// `npm run test:install [-- id…]` — REAL installs of the starter catalog for this OS (downloads ~1 GB),
+// `npm run test:install [-- id…]` — REAL installs of the starter catalog for this OS (downloads ~4 GB),
 // into a throwaway root. Checks each launch target exists and that command-line tools actually run.
 // Vendor-installer packages (several GB) and the personal projects in Catalog/mine.json (one repository is
 // private) are only installed when named.
@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Engine, findByGlob } from '../dist/core/engine.js';
 import { serveIsolated } from '../dist/core/staticserve.js';
+import { Pictures } from '../dist/core/picture.js';
 import { transcribe } from '../dist/core/voice.js';
 import { TOOLS } from '../dist/core/convert.js';
 import { smokeConvert } from './smoke-convert.mjs';
@@ -69,8 +70,24 @@ async function listen() {
   return `heard: ${text.slice(0, 70)}`;
 }
 
+const NEWSPAPER = 'https://raw.githubusercontent.com/ggml-org/llama.cpp/b13171/tools/mtmd/test-1.jpeg';
+
+async function look() {
+  const file = path.join(root, 'page.jpg');
+  fs.writeFileSync(file, Buffer.from(await (await fetch(NEWSPAPER)).arrayBuffer()));
+  const pictures = new Pictures(engine);
+  try {
+    const started = Date.now();
+    const { text } = await pictures.ask(file, { kind: 'ask', text: 'What event does this newspaper report?' });
+    if (!/moon/i.test(text)) throw new Error(`unexpected answer: "${text}"`);
+    return `saw, in ${Math.round((Date.now() - started) / 1000)} s: ${text.slice(0, 70).replace(/\s+/g, ' ')}`;
+  } finally {
+    await pictures.close();
+  }
+}
+
 async function verify(m) {
-  if (m.launch.kind === 'view') return listen();
+  if (m.launch.kind === 'view') return { voice: listen, picture: look }[m.launch.view]();
   if (m.type === 'github-installer') return startServerApp(m);
   const dir = engine.appDir(m.id);
   const l = m.launch;

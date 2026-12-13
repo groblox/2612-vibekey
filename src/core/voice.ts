@@ -1,13 +1,12 @@
-import { randomBytes } from 'node:crypto';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { findByGlob, type Engine } from './engine.js';
-import { likelyModel, listFiles, modelDir, otherSpeechModels, presentModel, type SpeechModel } from './models.js';
-import type { PackageManifest } from './manifest.js';
+import { otherSpeechModels, type SpeechModel } from './models.js';
 import { runFile } from './proc.js';
+import { readyApp, scratchFile, setupStatus, viewApp, type SetupStatus } from './viewapp.js';
 
 // Speech to text, entirely on this computer: drives sherpa-onnx's command-line program with the models its
 // package keeps in Data/<id>/models/. A voice detector cuts the recording into sentences first, which keeps
@@ -20,46 +19,16 @@ export interface Segment {
   text: string;
 }
 
-export interface VoiceStatus {
-  /** Package that provides speech to text, or null when no enabled catalog has it for this system. */
-  id: string | null;
-  ready: boolean;
-  /** The speech model in use, or the one an install would use. */
-  model: string | null;
-  /** What an install still has to fetch. Models already on this computer are copied instead. */
-  downloadBytes: number;
-  /** A usable model was found outside VibeKey. */
-  foundHere: boolean;
+export interface VoiceStatus extends SetupStatus {
   /** Until it is ready: speech models of other apps, in formats this one cannot use. */
   others: SpeechModel[];
 }
 
-const usesVoice = (m: PackageManifest): boolean => m.launch?.kind === 'view' && m.launch.view === 'voice';
-const provider = (engine: Engine): PackageManifest | undefined => {
-  const all = engine.listApps().filter((a) => usesVoice(a.manifest));
-  return (all.find((a) => a.installed) ?? all[0])?.manifest;
-};
-
 /** Read-only: looks for models by name and size, and changes nothing. */
 export async function voiceStatus(engine: Engine): Promise<VoiceStatus> {
-  const m = provider(engine);
-  if (!m) return { id: null, ready: false, model: null, downloadBytes: 0, foundHere: false, others: [] };
-  const installed = !!engine.getInstalled(m.id);
-  const present = (m.models ?? []).map((s) => presentModel(modelDir(engine.paths, m.id, s), s));
-  if (installed && present.every(Boolean)) return { id: m.id, ready: true, model: present.at(-1) ?? null, downloadBytes: 0, foundHere: false, others: [] };
-  const found = await listFiles(engine.modelPlaces);
-  let downloadBytes = 0;
-  let foundHere = false;
-  let model: string | null = null;
-  for (const [i, spec] of (m.models ?? []).entries()) {
-    const here = present[i];
-    const elsewhere = here ? null : likelyModel(spec, found);
-    if (elsewhere) foundHere = true;
-    if (!here && !elsewhere) downloadBytes += spec.size;
-    model = here ?? elsewhere ?? spec.name; // the recogniser is the last one listed
-  }
-  const usable = new Set((m.models ?? []).flatMap((s) => [s, ...(s.alternatives ?? [])]).flatMap((v) => Object.values(v.files).map((f) => f.size)));
-  return { id: m.id, ready: false, model, downloadBytes, foundHere, others: otherSpeechModels(found.filter((f) => !usable.has(f.size))) };
+  const { found, ...status } = await setupStatus(engine, 'voice');
+  const usable = new Set((viewApp(engine, 'voice')?.models ?? []).flatMap((s) => [s, ...(s.alternatives ?? [])]).flatMap((v) => Object.values(v.files).map((f) => f.size)));
+  return { ...status, others: otherSpeechModels(found.filter((f) => !usable.has(f.size))) };
 }
 
 /** Length of a 16-bit mono PCM WAV in seconds, or null for anything else. */
@@ -95,24 +64,8 @@ async function ffmpeg(engine: Engine): Promise<string | null> {
   return runFile('ffmpeg', ['-version'], { timeoutMs: 8000 }).then(() => 'ffmpeg', () => null);
 }
 
-const scratch = (engine: Engine, id: string): string => path.join(engine.paths.data, id, '.tmp');
-
-/** A path for a recording that is being worked on. Recordings left by a crash are cleared here after a day. */
-export function tempRecording(engine: Engine): string {
-  const m = provider(engine);
-  if (!m || !engine.getInstalled(m.id)) throw new Error('Speech to text is not set up yet. Install it first.');
-  const dir = scratch(engine, m.id);
-  fs.mkdirSync(dir, { recursive: true });
-  for (const name of fs.readdirSync(dir)) {
-    const old = path.join(dir, name);
-    try {
-      if (Date.now() - fs.statSync(old).mtimeMs > 24 * 3600_000) fs.rmSync(old, { force: true });
-    } catch {
-      /* in use or just removed */
-    }
-  }
-  return path.join(dir, `${randomBytes(6).toString('hex')}.wav`);
-}
+/** A path for a recording that is being worked on. */
+export const tempRecording = (engine: Engine): string => scratchFile(readyApp(engine, 'voice').dataDir, '.wav');
 
 export interface TranscribeOptions {
   /** The length is known and listening starts. */
@@ -126,14 +79,9 @@ export interface TranscribeOptions {
 
 /** Transcribe a recording. 16-bit mono WAV is read directly; anything else goes through FFmpeg. */
 export async function transcribe(engine: Engine, file: string, opts: TranscribeOptions = {}): Promise<{ segments: Segment[]; seconds: number }> {
-  const m = provider(engine);
-  const info = m && engine.getInstalled(m.id);
-  if (!m || !info) throw new Error('Speech to text is not set up yet. Install it first.');
+  const { manifest: m, program, dataDir } = readyApp(engine, 'voice');
   const [vad, speech] = m.models ?? [];
-  if (!vad || !speech || m.launch?.kind !== 'view') throw new Error(`The manifest of ${m.name} does not list a voice detector and a speech model.`);
-  for (const s of [vad, speech]) if (!presentModel(modelDir(engine.paths, m.id, s), s)) throw new Error(`${s.name} is missing or incomplete. Install ${m.name} again to repair it.`);
-  const program = findByGlob(engine.resolveAppRoot(info), m.launch.path);
-  if (!program) throw new Error(`${m.launch.path} was not found. Install ${m.name} again to repair it.`);
+  if (!vad || !speech) throw new Error(`The manifest of ${m.name} does not list a voice detector and a speech model.`);
 
   const temp = tempRecording(engine);
   const own = path.dirname(path.resolve(file)) === path.dirname(temp); // already there: the server put it there
@@ -155,7 +103,7 @@ export async function transcribe(engine: Engine, file: string, opts: TranscribeO
     } else if (!own) await fs.promises.copyFile(file, temp);
     if (seconds < 0.1) return { segments: [], seconds };
     opts.onStart?.(seconds);
-    return { segments: await recognise(program, path.join(engine.paths.data, m.id), [vad.folder, Object.keys(vad.files)[0]!], speech.folder, path.basename(wav), seconds, opts), seconds };
+    return { segments: await recognise(program, dataDir, [vad.folder, Object.keys(vad.files)[0]!], speech.folder, path.basename(wav), seconds, opts), seconds };
   } finally {
     fs.rmSync(temp, { force: true, maxRetries: 5, retryDelay: 100 });
   }
