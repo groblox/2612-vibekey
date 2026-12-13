@@ -107,12 +107,12 @@ describe('containment', () => {
     expect(fs.existsSync(path.join(venv, 'Scripts', 'pythonw.exe'))).toBe(false);
   });
 
-  it('counts hard-linked files once when sizing a folder', () => {
+  it('counts hard-linked files once when sizing a folder', async () => {
     const dir = tmpDir();
     fs.mkdirSync(path.join(dir, 'cache'));
     fs.writeFileSync(path.join(dir, 'cache', 'wheel'), 'x'.repeat(100));
     fs.linkSync(path.join(dir, 'cache', 'wheel'), path.join(dir, 'installed'));
-    expect(dirSize(dir)).toBe(100);
+    expect(await dirSize(dir)).toBe(100);
   });
 
   it('puts back the per-user registry values an installer changed, even when it fails', async () => {
@@ -202,7 +202,7 @@ describe('installing a github-installer package', () => {
     expect(plan.file).toBe(path.join(home, 'venv', 'python.exe'));
     expect(plan.cwd).toBe(home);
     expect(plan.url).toBe('http://127.0.0.1:8898');
-    expect(engine.health().healthy).toBe(true);
+    expect((await engine.health()).healthy).toBe(true);
   });
 
   it('only opens the page when the app is already running', async () => {

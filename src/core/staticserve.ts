@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 import { isInside } from './paths.js';
 
 const MIME: Record<string, string> = {
@@ -51,7 +52,8 @@ export function serveStatic(res: http.ServerResponse, baseDir: string, rel: stri
   if (!isInside(fs.realpathSync.native(baseDir), real)) throw new HttpError(403, 'Forbidden');
   const ext = path.extname(target).toLowerCase();
   res.writeHead(200, { 'content-type': MIME[ext] ?? 'application/octet-stream', 'content-length': fs.statSync(target).size, 'x-content-type-options': 'nosniff', ...headers });
-  fs.createReadStream(target).pipe(res);
+  // A file that cannot be read (locked, unplugged drive) ends this response, not the server.
+  pipeline(fs.createReadStream(target), res, () => undefined);
 }
 
 /** Stable per app, because browser storage is keyed by origin (and therefore by port). */

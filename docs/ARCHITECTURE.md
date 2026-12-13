@@ -47,11 +47,11 @@ An installed app keeps a copy of its manifest in `.vibekey.json`, so it can stil
 
 1. **Resolve** the version (table below).
 2. **Build** into `Apps/.staging/<id>-<random>/`: download, verify size and SHA-256 (size only, with a warning, if no checksum is published or pinned), unpack, or fetch the repository and run `setup`.
-3. Copy `persist` paths from the current install into the new one.
+3. Copy `persist` paths into the new one, from the current install or, after an uninstall, from `Data/<id>/.persist/`.
 4. Write `.vibekey.json`.
 5. **Swap**: the current folder moves to `Apps/.rollback/<id>/`, the new one takes its place. A failure restores the old one. Renames are retried, because Windows scanners briefly hold files.
 
-Operations on one app are serialized within a process. Staging folders older than an hour are removed at start-up.
+Downloads have no overall time limit; they stop after 60 seconds without data. Operations on one app are serialized within a process. `config.json` is re-read before each change, because the UI and the command line may both be open. Staging folders older than an hour are removed at start-up.
 
 | Type | Version | "Update available" when |
 |---|---|---|
@@ -65,9 +65,9 @@ Operations on one app are serialized within a process. Staging folders older tha
 
 Unpacking depends on the file name: `.zip`, `.tar`, `.tar.gz`; `.dmg` (Mac only); `.tar.bz2` (Mac only, via `/usr/bin/bunzip2`); `.msi` (Windows only, `msiexec /a`, which lays out files and registers nothing); anything that is not an archive is copied as a single executable.
 
-**Rollback** swaps the current and `.rollback` folders, so running it again goes forward. For git installs it moves to the previous commit instead.
+**Rollback** swaps the current and `.rollback` folders, so running it again goes forward. `persist` paths are exchanged between the two: the newest stay in use and the older copy stays in `.rollback`. For git installs it moves to the previous commit instead.
 
-**Remove** deletes the app and its rollback copy and keeps `Data/<id>/` unless purging. It does not preserve `persist` paths.
+**Remove** refuses while one of the app's programs is running (Windows: an `.exe` that cannot be opened for writing). It moves the folder into staging in one step before deleting, so a failure never leaves half an app. `Data/<id>/` is kept unless purging, and `persist` paths go to `Data/<id>/.persist/`.
 
 ## Git installs
 

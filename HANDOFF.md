@@ -70,19 +70,14 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 
 Roughly in order of how much they would hurt.
 
-1. **Uninstall deletes `persist` files** (`Engine.remove`). The message says `Data/` was kept, which is true, but Flow Launcher's `UserData/` lives in the app folder and is lost.
-2. **A separate root never receives catalog changes** (`ensureRoot` copies only missing files). A new tool or version does not appear until the file is copied by hand.
-3. **Launchers run stale builds** after `git pull` (`VibeKey.cmd`, `VibeKey.command` build only when `dist/` is missing).
-4. **Uninstalling a running app** fails with a raw `EPERM` from Node. On Windows the terminal window alone is enough to block it.
-5. **A busy port is mistaken for the app** (`launch.ts`): if anything answers on `openUrl`, that page is opened.
-6. **Pinned downloads age silently.** Nothing reports a newer Kiwix or TestDisk.
-7. The card button for a tool with no repository is labelled **GitHub** and opens its website (`githubUrl` in `ui/app.js`).
-8. The macOS TestDisk and PhotoRec builds are Intel only and will stop working if Rosetta goes away.
-9. `package.json` says MIT but there is no `LICENSE` file.
+1. **A busy port is mistaken for the app** (`launch.ts`): if anything answers on `openUrl`, that page is opened.
+2. **Pinned downloads age silently.** Nothing reports a newer Kiwix or TestDisk.
+3. The card button for a tool with no repository is labelled **GitHub** and opens its website (`githubUrl` in `ui/app.js`).
+4. The macOS TestDisk and PhotoRec builds are Intel only and will stop working if Rosetta goes away.
+5. `package.json` says MIT but there is no `LICENSE` file.
 
 ## Possible next steps
 
-- Fix problems 1–3; each is small.
 - Delete or keep the `github-installer` code.
 - Run the offline rehearsal in the README on the real drive, on Windows and on a Mac.
 - Delete merged branches, and any local git worktrees still on them.

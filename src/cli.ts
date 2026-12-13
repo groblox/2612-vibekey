@@ -215,8 +215,8 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
         if (cmd === 'update' && v.all) {
           const res = await engine.updateAll((id, p) => progressPrinter(io, id)(p));
           if (res.length === 0) io.out('Everything is up to date.');
-          for (const r of res) io.out(r.message);
-          return res.some((r) => r.message.startsWith('FAILED')) ? 1 : 0;
+          for (const r of res) (r.failed ? io.err : io.out)(r.message);
+          return res.some((r) => r.failed) ? 1 : 0;
         }
         let code = 0;
         for (const id of need('id…')) {
@@ -302,10 +302,11 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
         const r = await engine.importProfile(JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')), { install: v.install === true, onProgress: (id, p) => progressPrinter(io, id)(p) });
         io.out(`Imported ${r.manifestsAdded.length} manifest(s). ${r.missing.length} app(s) not installed${r.missing.length ? `: ${r.missing.join(', ')}` : ''}.`);
         for (const x of r.rejected) io.err(`rejected: ${x}`);
-        return 0;
+        for (const x of r.failed) io.err(`failed: ${x}`);
+        return r.failed.length ? 1 : 0;
       }
       case 'health': {
-        const h = engine.health();
+        const h = await engine.health();
         if (json) io.out(JSON.stringify(h, null, 2));
         else {
           io.out(`Root:      ${h.root}`);

@@ -279,7 +279,7 @@ describe('update detection, atomic swap and rollback', () => {
     mock.repos.get('acme/other')!.releases!.unshift({ tag: 'v2', assets: [{ name: 'other-2-win.zip', data: makeZip([{ name: 'other.exe', data: 'o2' }]), digest: `sha256:${'1'.repeat(64)}` }] });
     const results = await engine.updateAll();
     expect(results.find((r) => r.id === 'tool')).toMatchObject({ action: 'update', version: 'v1.1.0' });
-    expect(results.find((r) => r.id === 'other')?.message).toMatch(/^FAILED: .*SHA-256/);
+    expect(results.find((r) => r.id === 'other')?.message).toMatch(/^other: .*SHA-256/);
     expect(engine.getInstalled('other')?.version).toBe('v1');
   });
 
@@ -327,7 +327,7 @@ describe('local-app packages', () => {
     await engine.install('refapp');
     expect(engine.getInstalled('refapp')?.reference).toBe('proj');
     expect(fs.existsSync(path.join(root, APPS, 'refapp', 'index.html'))).toBe(false);
-    expect(engine.health().portable).toBe(true);
+    expect((await engine.health()).portable).toBe(true);
     // update for a copy re-copies, picking up changes, with rollback
     fs.writeFileSync(path.join(proj, 'dist', 'index.html'), '<h1>v2</h1>');
     await engine.update('copyapp');
@@ -344,7 +344,7 @@ describe('local-app packages', () => {
       fs.writeFileSync(path.join(root, 'Catalog', 'test.json'), JSON.stringify({ entries: [{ id: 'ext', name: 'Ext', description: 'd', category: 'AI & Dev', type: 'local-app', mode: 'reference', source: { path: `../${path.basename(sibling)}` }, launch: { kind: 'exe', path: 'x.exe' } }] }));
       const engine = makeEngine(root, mock);
       await engine.install('ext');
-      const h = engine.health();
+      const h = await engine.health();
       expect(h.portable).toBe(false);
       expect(h.checks.find((c) => c.id === 'external')).toMatchObject({ ok: false });
     } finally {
@@ -436,7 +436,7 @@ describe('portable health', () => {
     const root = makeRoot([releaseManifest()]);
     const engine = makeEngine(root, mock);
     await engine.install('tool');
-    const h = engine.health();
+    const h = await engine.health();
     expect(h.root).toBe(root);
     expect(h.portable).toBe(true);
     expect(h.installedCount).toBe(1);
@@ -469,7 +469,7 @@ describe('per-app health', () => {
     fs.writeFileSync(file, JSON.stringify(state));
   };
 
-  const problemsOf = (engine: ReturnType<typeof makeEngine>, id: string) => engine.health().apps.find((a) => a.id === id)!.problems;
+  const problemsOf = async (engine: ReturnType<typeof makeEngine>, id: string) => (await engine.health()).apps.find((a) => a.id === id)!.problems;
 
   /** Every file and folder under `dir`, with contents and mtimes. */
   function snapshot(dir: string): string[] {
@@ -483,7 +483,7 @@ describe('per-app health', () => {
 
   it('reports every healthy app as ok', async () => {
     const { engine } = await setup(local('web', { kind: 'static', path: 'index.html' }), local('tool', { kind: 'exe', path: '**/app.exe' }, { persist: ['settings/user.json'] }));
-    const h = engine.health();
+    const h = await engine.health();
     expect(h.healthy).toBe(true);
     expect(h.apps).toEqual([
       { id: 'tool', name: 'TOOL', ok: true, problems: [] },
@@ -498,18 +498,18 @@ describe('per-app health', () => {
     // a folder where the file should be is just as broken
     fs.rmSync(path.join(root, APPS, 'plain', 'bin', 'app.exe'));
     fs.mkdirSync(path.join(root, APPS, 'plain', 'bin', 'app.exe'));
-    const h = engine.health();
+    const h = await engine.health();
     expect(h.healthy).toBe(false);
-    expect(problemsOf(engine, 'web')).toEqual([{ kind: 'launch-target', message: 'launch target "index.html" is missing' }]);
-    expect(problemsOf(engine, 'tool')).toEqual([{ kind: 'launch-target', message: 'launch target "**/app.exe" is missing' }]);
-    expect(problemsOf(engine, 'plain')).toEqual([{ kind: 'launch-target', message: 'launch target "bin/app.exe" is missing' }]);
+    expect(await problemsOf(engine, 'web')).toEqual([{ kind: 'launch-target', message: 'launch target "index.html" is missing' }]);
+    expect(await problemsOf(engine, 'tool')).toEqual([{ kind: 'launch-target', message: 'launch target "**/app.exe" is missing' }]);
+    expect(await problemsOf(engine, 'plain')).toEqual([{ kind: 'launch-target', message: 'launch target "bin/app.exe" is missing' }]);
   });
 
   it('flags a missing reference folder', async () => {
     const { root, engine } = await setup(local('ref', { kind: 'static', path: 'index.html' }, { mode: 'reference' }));
-    expect(engine.health().healthy).toBe(true);
+    expect((await engine.health()).healthy).toBe(true);
     fs.rmSync(path.join(root, 'src-ref'), { recursive: true, force: true });
-    expect(problemsOf(engine, 'ref')).toEqual([{ kind: 'reference', message: 'reference folder "src-ref" is missing' }]);
+    expect(await problemsOf(engine, 'ref')).toEqual([{ kind: 'reference', message: 'reference folder "src-ref" is missing' }]);
   });
 
   it('flags persist paths that escape the app folder, by spelling or through a link', async () => {
@@ -519,10 +519,10 @@ describe('per-app health', () => {
     fs.writeFileSync(path.join(outside, 'user.json'), '{}');
     fs.symlinkSync(outside, path.join(root, APPS, 'linked', 'settings'), 'junction');
 
-    const spelled = problemsOf(engine, 'spelled');
+    const spelled = await problemsOf(engine, 'spelled');
     expect(spelled.map((p) => p.kind)).toEqual(['state', 'persist']);
     expect(spelled[1]!.message).toBe('persist path "../../Data" escapes the app folder');
-    expect(problemsOf(engine, 'linked')).toEqual([{ kind: 'persist', message: 'persist path "settings/user.json" escapes the app folder' }]);
+    expect(await problemsOf(engine, 'linked')).toEqual([{ kind: 'persist', message: 'persist path "settings/user.json" escapes the app folder' }]);
   });
 
   it('names folders whose .vibekey.json is missing, corrupt or invalid instead of hiding them', async () => {
@@ -536,7 +536,7 @@ describe('per-app health', () => {
     fs.renameSync(path.join(root, APPS, 'moved'), path.join(root, APPS, 'moved-copy'));
     fs.writeFileSync(path.join(root, APPS, 'not-a-folder.txt'), 'x');
 
-    const h = engine.health();
+    const h = await engine.health();
     expect(h.healthy).toBe(false);
     expect(Object.fromEntries(h.apps.map((a) => [a.id, a.problems.map((p) => p.message).join(' | ')]))).toEqual({
       badid: '.vibekey.json is invalid: id: does not match the manifest id',
@@ -560,8 +560,8 @@ describe('per-app health', () => {
     mock.log.length = 0;
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     try {
-      expect(engine.health().healthy).toBe(false);
-      expect(makeEngine(root, mock, { readOnly: true }).health().healthy).toBe(false);
+      expect((await engine.health()).healthy).toBe(false);
+      expect((await makeEngine(root, mock, { readOnly: true }).health()).healthy).toBe(false);
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       fetchSpy.mockRestore();

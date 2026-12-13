@@ -91,6 +91,8 @@ export interface OperationResult {
   previousVersion?: string;
   warnings: string[];
   message: string;
+  /** Set when one app of a batch failed; `message` says why. */
+  failed?: true;
 }
 
 interface Resolved {
@@ -124,6 +126,7 @@ export class Engine {
   readonly platform: NodeJS.Platform;
   readonly arch: string;
   private readonly updatesFile: string;
+  private sizes?: Promise<{ apps: number; data: number; rollback: number; catalog: number }>;
 
   constructor(opts: EngineOptions) {
     this.env = opts.env ?? process.env;
@@ -278,6 +281,7 @@ export class Engine {
 
   setPinned(id: string, pinned: boolean): void {
     this.requireManifest(id);
+    this.config = loadConfig(this.paths); // another window or the command line may have changed it
     const set = new Set(this.config.pinned);
     if (pinned) set.add(id);
     else set.delete(id);
@@ -287,7 +291,8 @@ export class Engine {
 
   setCatalogEnabled(name: string, enabled: boolean): void {
     if (!this.catalogCache.sources.some((s) => s.name === name && !s.user)) throw new Error(`Unknown catalog "${name}"`);
-    this.config = { ...this.config, catalogs: { ...this.config.catalogs, [name]: enabled } };
+    const current = loadConfig(this.paths);
+    this.config = { ...current, catalogs: { ...current.catalogs, [name]: enabled } };
     saveConfig(this.paths, this.config);
     this.catalogCache = this.readCatalog();
   }
@@ -305,7 +310,7 @@ export class Engine {
   private async withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.locks.get(id) ?? Promise.resolve();
     const run = prev.catch(() => undefined).then(fn);
-    const tail = run.catch(() => undefined);
+    const tail = run.catch(() => undefined).then(() => (this.sizes = undefined));
     this.locks.set(id, tail);
     try {
       return await run;
@@ -358,7 +363,7 @@ export class Engine {
       await this.renameRetry(stage, appDir);
       return;
     }
-    const aside = path.join(this.paths.rollback, `${id}.old-${rand()}`);
+    const aside = path.join(this.paths.staging, `${id}-old-${rand()}`);
     const hadRollback = fs.existsSync(rb);
     if (hadRollback) await this.renameRetry(rb, aside);
     try {
@@ -374,18 +379,55 @@ export class Engine {
       if (hadRollback) await this.renameRetry(aside, rb).catch(() => undefined);
       throw e;
     }
-    if (hadRollback) this.rmrf(aside);
+    try {
+      if (hadRollback) this.rmrf(aside);
+    } catch {
+      /* the new version is in place; the oldest copy is left for staging cleanup */
+    }
   }
 
-  private copyPersisted(id: string, stage: string, manifest: PackageManifest): void {
-    const old = this.appDir(id);
-    for (const rel of manifest.persist ?? []) {
-      const src = resolveInside(old, rel, 'persist');
+  private copyPersisted(from: string, to: string, persist: string[] | undefined): void {
+    for (const rel of persist ?? []) {
+      const src = resolveInside(from, rel, 'persist');
       if (!fs.existsSync(src)) continue;
-      const dst = resolveInside(stage, rel, 'persist');
+      const dst = resolveInside(to, rel, 'persist');
       fs.mkdirSync(path.dirname(dst), { recursive: true });
       fs.cpSync(src, dst, { recursive: true, force: true });
     }
+  }
+
+  /** Where `persist` files wait between an uninstall and the next install. */
+  private keptDir(id: string): string {
+    return path.join(this.paths.data, id, '.persist');
+  }
+
+  /**
+   * Exchange `persist` files between the version being left and the one being restored, so the newest
+   * settings stay in use and the older copy survives in the rollback folder. Returns what could not be moved.
+   */
+  private exchangePersisted(left: string, restored: string, persist: string[]): string[] {
+    const stuck: string[] = [];
+    for (const rel of persist) {
+      const newest = resolveInside(left, rel, 'persist');
+      const older = resolveInside(restored, rel, 'persist');
+      if (!fs.existsSync(newest)) continue;
+      const aside = `${newest}.${rand()}`;
+      try {
+        fs.mkdirSync(path.dirname(older), { recursive: true });
+        fs.renameSync(newest, aside);
+        try {
+          if (fs.existsSync(older)) fs.renameSync(older, newest);
+          fs.renameSync(aside, older);
+        } catch (e) {
+          if (fs.existsSync(newest) && !fs.existsSync(older)) fs.renameSync(newest, older);
+          fs.renameSync(aside, newest);
+          throw e;
+        }
+      } catch {
+        stuck.push(rel);
+      }
+    }
+    return stuck;
   }
 
   baseEnv(id: string): NodeJS.ProcessEnv {
@@ -524,7 +566,7 @@ export class Engine {
       try {
         out.push(await this.update(c.id, (p) => onProgress?.(c.id, p)));
       } catch (e) {
-        out.push({ id: c.id, action: 'update', warnings: [], message: `FAILED: ${(e as Error).message}` });
+        out.push({ id: c.id, action: 'update', warnings: [], failed: true, message: `${c.id}: ${(e as Error).message}` });
       }
     }
     return out;
@@ -571,7 +613,7 @@ export class Engine {
           info = await this.buildLocal(m, stage, progress);
           break;
       }
-      this.copyPersisted(m.id, stage, m);
+      this.copyPersisted(previous ? this.appDir(m.id) : this.keptDir(m.id), stage, m.persist);
       this.checkLaunchTarget(m, stage, warnings);
       info = {
         ...info,
@@ -582,6 +624,7 @@ export class Engine {
       progress({ phase: 'swap', message: 'Swapping into place' });
       await this.swapIn(m.id, stage);
       fs.mkdirSync(path.join(this.paths.data, m.id), { recursive: true });
+      this.rmrf(this.keptDir(m.id)); // now back in the app folder
       this.clearUpdateResult(m.id);
       progress({ phase: 'done' });
       return {
@@ -871,15 +914,17 @@ export class Engine {
         await this.renameRetry(aside, appDir);
         throw e;
       }
+      const restored = this.getInstalled(id);
+      const persist = [...new Set([...(m.persist ?? []), ...(restored?.manifest.persist ?? [])])];
+      const stuck = this.exchangePersisted(aside, appDir, persist);
       await this.renameRetry(aside, rb); // the version we left becomes the new rollback point (reversible)
       this.clearUpdateResult(id);
-      const restored = this.getInstalled(id);
       return {
         id,
         action: 'rollback',
         ...(restored ? { version: restored.version } : {}),
         previousVersion: installed.version,
-        warnings: [],
+        warnings: stuck.map((rel) => `"${rel}" could not be carried over; your newest copy is in ${path.basename(this.paths.apps)}/.rollback/${id}/.`),
         message: `Rolled ${m.name} back to ${restored?.version ?? 'previous version'}`,
       };
     });
@@ -890,12 +935,37 @@ export class Engine {
       const installed = this.getInstalled(id);
       if (!installed) throw new Error(`"${id}" is not installed.`);
       const m = installed.manifest;
+      const inUse = new Error(`${m.name} is still in use. Close it and any terminal window it opened, then try again. Nothing was removed.`);
+      if (hasRunningProgram(this.appDir(id))) throw inUse;
+      // Move the folder away in one step. Deleting in place would strip the app file by file and then
+      // fail on one that is locked.
+      const trash = path.join(this.paths.staging, `${id}-removed-${rand()}`);
+      fs.mkdirSync(this.paths.staging, { recursive: true });
+      try {
+        await this.renameRetry(this.appDir(id), trash);
+      } catch {
+        throw inUse;
+      }
+      if (m.persist?.length && !opts.purgeData) {
+        try {
+          this.rmrf(this.keptDir(id));
+          this.copyPersisted(trash, this.keptDir(id), m.persist);
+        } catch (e) {
+          await this.renameRetry(trash, this.appDir(id));
+          throw new Error(`Could not set your ${m.name} settings aside, so nothing was removed: ${(e as Error).message}`);
+        }
+      }
       if (m.type === 'github-installer' && !opts.purgeData) {
         const home = installerHome(this.paths, id);
         for (const rel of [...(m.runtime ?? []), '_tmp']) this.rmrf(resolveInside(home, rel, 'runtime'));
       }
-      this.rmrf(this.appDir(id));
-      this.rmrf(path.join(this.paths.rollback, id));
+      for (const dir of [trash, path.join(this.paths.rollback, id)]) {
+        try {
+          this.rmrf(dir);
+        } catch {
+          /* out of the way already; left for staging cleanup or the next install */
+        }
+      }
       if (opts.purgeData) this.rmrf(path.join(this.paths.data, id));
       this.clearUpdateResult(id);
       return {
@@ -966,13 +1036,22 @@ export class Engine {
     return { id, name, ok: problems.length === 0, problems };
   }
 
+  /** Disk use, remembered until something is installed or removed: counting a large kit takes a while. */
+  private diskUse(fresh: boolean) {
+    if (fresh || !this.sizes) {
+      this.sizes = (async () => {
+        const [all, rollback, staging, data, catalog] = await Promise.all([this.paths.apps, this.paths.rollback, this.paths.staging, this.paths.data, this.paths.catalog].map((d) => dirSize(d)));
+        return { apps: Math.max(0, all! - rollback! - staging!), rollback: rollback!, data: data!, catalog: catalog! };
+      })();
+    }
+    return this.sizes;
+  }
+
   /** Strictly read-only: no repairs, no writes, no network. */
-  health() {
+  async health(opts: { fresh?: boolean } = {}) {
+    const { apps, data, rollback, catalog } = await this.diskUse(opts.fresh === true);
     const appResults = this.healthFolders().map((id) => this.appHealth(id));
     const installedViews = this.listApps().filter((a) => a.installed);
-    const apps = dirSize(this.paths.apps);
-    const data = dirSize(this.paths.data);
-    const rollback = dirSize(this.paths.rollback);
     const external = installedViews.filter((a) => isExternalReference(a.installed!.manifest)).map((a) => a.manifest.id);
     const escaping = installedViews.filter((a) => a.installed!.method !== 'reference' && a.appDir && !isInside(this.paths.root, a.appDir)).map((a) => a.manifest.id);
     const checks = [
@@ -1005,7 +1084,7 @@ export class Engine {
       installedCount: installedViews.length,
       healthy: appResults.every((a) => a.ok),
       apps: appResults,
-      bytes: { apps, data, rollback, total: apps + data + dirSize(this.paths.catalog) },
+      bytes: { apps, data, rollback, total: apps + data + rollback + catalog },
       portable: checks.every((c) => c.ok),
       checks,
       rate: this.github.rate,
@@ -1048,22 +1127,28 @@ export class Engine {
       }
     }
     const pins = Array.isArray(p.config?.pinned) ? p.config.pinned.filter((x): x is string => typeof x === 'string') : [];
+    const current = loadConfig(this.paths);
     this.config = {
-      ...this.config,
-      pinned: [...new Set([...this.config.pinned, ...pins])],
-      catalogs: { ...this.config.catalogs, ...(p.config?.catalogs ?? {}) },
+      ...current,
+      pinned: [...new Set([...current.pinned, ...pins])],
+      catalogs: { ...current.catalogs, ...(p.config?.catalogs ?? {}) },
     };
     saveConfig(this.paths, this.config);
     this.catalogCache = this.readCatalog();
     const missing = (p.installed ?? []).map((i) => i.id).filter((id) => !this.getInstalled(id) && this.findManifest(id));
     const installedNow: string[] = [];
+    const failed: string[] = [];
     if (opts.install) {
       for (const id of missing) {
-        await this.install(id, (pr) => opts.onProgress?.(id, pr));
-        installedNow.push(id);
+        try {
+          await this.install(id, (pr) => opts.onProgress?.(id, pr));
+          installedNow.push(id);
+        } catch (e) {
+          failed.push(`${id}: ${(e as Error).message}`);
+        }
       }
     }
-    return { manifestsAdded: added, rejected, missing, installed: installedNow };
+    return { manifestsAdded: added, rejected, missing, installed: installedNow, failed };
   }
 }
 
@@ -1115,6 +1200,22 @@ function isDirectory(p: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Windows lets a folder move while a program in it runs, but not a running program be opened for writing. */
+function hasRunningProgram(dir: string): boolean {
+  if (process.platform !== 'win32') return false;
+  return fs.readdirSync(dir, { withFileTypes: true }).some((e) => {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) return hasRunningProgram(full);
+    if (!e.isFile() || !/\.exe$/i.test(e.name)) return false;
+    try {
+      fs.closeSync(fs.openSync(full, 'r+'));
+      return false;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'EBUSY';
+    }
+  });
 }
 
 /** Persist entries that leave the app folder, either by their spelling or through a link/junction. */

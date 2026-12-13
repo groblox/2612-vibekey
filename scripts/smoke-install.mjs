@@ -100,7 +100,7 @@ for (const { manifest: m } of apps) {
   }
 }
 
-const health = engine.health();
+const health = await engine.health();
 for (const a of health.apps.filter((x) => !x.ok)) console.log(`health: ${a.id}: ${a.problems.map((p) => p.message).join('; ')}`);
 console.log(`\n${apps.length - failures.length}/${apps.length} installed and verified on ${process.platform}-${process.arch}.${failures.length ? ` Failed: ${failures.join(', ')}` : ''}`);
 fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
