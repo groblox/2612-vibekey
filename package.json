@@ -1,7 +1,7 @@
 {
   "name": "vibekey",
-  "version": "1.0.0",
-  "description": "VibeKey â€” a LiberKey-inspired portable Windows/macOS launcher and GitHub auto-updating package hub for vibe-coded apps and open-source tools.",
+  "version": "1.1.0",
+  "description": "VibeKey: a LiberKey-inspired portable Windows/macOS launcher and GitHub auto-updating package hub for vibe-coded apps and open-source tools.",
   "private": true,
   "type": "module",
   "license": "MIT",
