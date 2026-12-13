@@ -21,9 +21,10 @@ The server and the CLI are thin front ends over one `Engine`. All state is files
 | `core/catalog.ts` | Loads `Catalog/*.json` and `Catalog/user/*.json` |
 | `core/launch.ts` | Starts programs, terminals, browser pages |
 | `core/github.ts` | API client with ETag cache, token handling, downloads |
-| `core/extract.ts` | zip, tar (gz, bz2), dmg, msi, gzip; all the archive safety rules |
+| `core/extract.ts` | zip, tar (gz, bz2, xz), 7z, dmg, msi, gzip; all the archive safety rules |
 | `core/models.ts` | Large model files: finding copies on the computer, checking and listing them |
 | `core/voice.ts` | Speech to text |
+| `core/convert.ts` | Files into other formats: which tool does what, and running it |
 | `core/paths.ts` | Root detection, folder layout, path safety |
 | `core/gitguard.ts` | Keeps local edits safe on git update and rollback |
 | `core/inspect.ts` | "Add from GitHub": guesses a manifest from a repository |
@@ -118,6 +119,15 @@ Ports: launcher 4490; isolated static apps 4600–4899 (stable per app, so brows
 - The program is started in `Data/<id>` with relative paths, because it does not handle every character a root path may contain.
 - It buffers its output when piped, so text and progress arrive in steps of about 4 KB.
 
+## Convert files
+
+`convert.ts` holds one table, `RULES`: from these formats, to those, by these steps. Each step is a tool from the catalog (ImageMagick, FFmpeg, Pandoc, LibreOffice, calibre) or of the system (`tar`, macOS's `sips`). The first rule whose tools are installed is used; otherwise the first one this system could install, and its missing tools are reported as `needs`. To support a format, add it there and to `scripts/smoke-convert.mjs`, which makes a sample of each kind and converts it to everything offered.
+
+- Tools work in `Data/converted/.tmp/<random>/` on a copy or link named `in.<ext>`, so a file name never reaches a command line. The result is renamed into place, with a number when the name is taken.
+- Files come from anywhere, so the tools are held back where they allow it: FFmpeg may open only local files, and Pandoc runs with `--sandbox`. They still run with the user's permissions.
+- LibreOffice gets its own profile, and a new one when that is in use. It can hang on odd documents, so it and the other short jobs are stopped after 10 minutes. Word files become text through Pandoc because LibreOffice 26.8 never finishes when a document ends with a table.
+- `.7z` and `.tar.xz` packages are unpacked by the system's own `tar`, whose output goes through the same checks as any other archive.
+
 ## HTTP API
 
 Served by `server.ts`. Every `POST` needs the header `X-VibeKey: 1`.
@@ -140,7 +150,10 @@ Served by `server.ts`. Every `POST` needs the header `X-VibeKey: 1`.
 | POST | `/api/inspect`, `/api/add` | Add from GitHub |
 | GET | `/api/voice` | Is speech to text ready, and what a set-up would use |
 | POST | `/api/transcribe` | The body is the recording. Starts a job with a `transcript` |
-| POST | `/api/transcribe-stop/<job>` | |
+| GET, POST | `/api/convert` | The table of formats; or `?name=&to=` with the file as the body, which starts a job with `made` |
+| GET | `/api/converted/<name>` | Download a result |
+| POST | `/api/open-converted` | Show the results folder |
+| POST | `/api/stop/<job>` | Stop a transcription or conversion |
 
 Jobs are held in memory, the newest 100.
 
@@ -163,6 +176,8 @@ No framework and no build step.
 | `app.js` | Fetches `/api/state` and redraws; focus is put back on the control that was used. Job progress is painted in place |
 | `glyphs.js` | A line drawing and an emoji per app id, with a fallback per category. A new app works without one |
 | `halftone.js` | Draws those emoji as the dotted picture on a canvas, once per page, size and theme |
+| `dom.js` | Helpers shared by the pages |
+| `convert.js` | The Convert files page |
 | `voice.js` | Recording, decoding to WAV, paragraphs and subtitles for the Voice to text page |
 | `theme.js` | Sets light or dark before the first paint. Follows the system until a choice is stored in the browser |
 
@@ -177,6 +192,7 @@ The open list, category or app is in the address (`#/installed`, `#/discover/Net
 | `tests/live/` | Read-only checks against the real sources; `npm run test:live` only |
 | `tests/assets.test.ts` | Asset patterns against a saved snapshot of real release file names |
 | `scripts/smoke-install.mjs` | Real installs; run by CI on pull requests |
+| `scripts/smoke-convert.mjs` | Real conversions with those installs, every format offered |
 | `scripts/smoke-package.mjs` | The finished download, used in an empty folder: start, install, start again, quit |
 
 CI (`.github/workflows/ci.yml`): `check` on Windows, Ubuntu and macOS for pushes to `main` and pull requests; `install-smoke` on Apple Silicon, Intel Mac and Windows for pull requests only; `package` builds and tries both downloads and keeps them as artifacts; a `v*` tag puts them in a GitHub release.

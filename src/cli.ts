@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { Engine, type Progress } from './core/engine.js';
+import { Converter, extensionOf } from './core/convert.js';
 import { inspectGithub } from './core/inspect.js';
 import { launchApp, openFolder, browserCommand } from './core/launch.js';
 import { detectRoot } from './core/paths.js';
@@ -33,6 +34,8 @@ Usage: vibekey [--root <dir>] <command> [options]
   launch <id>                     start an installed app
   open <id>                       open an app's folder
   transcribe <file> [--json]      turn a recording into text (--json adds times)
+  convert <file…> --to <format> [--out <folder>]
+                                  the result goes beside the file unless --out is given
   add-github <owner/repo|url> [--save] [--install] [--json]
                                   inspect a repo and generate a manifest
   pin <id> | unpin <id>
@@ -131,6 +134,8 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
         install: { type: 'boolean' },
         port: { type: 'string' },
         'no-open': { type: 'boolean' },
+        to: { type: 'string' },
+        out: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -279,6 +284,26 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
         if (json) io.out(JSON.stringify(r, null, 2));
         else if (!r.segments.length) io.err('No speech was found.');
         return 0;
+      }
+      case 'convert': {
+        const c = new Converter(engine);
+        const to = String(v.to ?? '').toLowerCase().replace(/^\./, '');
+        let failed = 0;
+        for (const given of need('file')) {
+          const file = path.resolve(given);
+          if (!fs.existsSync(file)) throw new Error(`No such file: ${file}`);
+          const targets = c.targets(extensionOf(file));
+          const target = targets.find((t) => t.to === to);
+          if (!target) throw new Error(targets.length ? `Choose a format with --to: ${targets.map((t) => t.to).join(', ')}` : `VibeKey cannot convert ${path.basename(file)}`);
+          if (target.needs.length) throw new Error(`This needs a tool first: vibekey install ${target.needs.join(' ')}`);
+          try {
+            io.out(await c.convert(file, path.basename(file), to, { outDir: v.out ? path.resolve(v.out) : path.dirname(file) }));
+          } catch (e) {
+            failed++;
+            io.err(`${path.basename(file)}: ${(e as Error).message}`);
+          }
+        }
+        return failed ? 1 : 0;
       }
       case 'pin':
       case 'unpin':

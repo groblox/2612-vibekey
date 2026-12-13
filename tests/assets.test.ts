@@ -84,6 +84,8 @@ describe('starter catalog asset patterns vs. real release asset names (snapshot 
     'meshcore-open': ['meshcore-open-99.0.5+31-macos.zip', 'meshcore-open-99.0.5+31-web.zip', 'meshcore-open-99.0.5+31-windows-x64.zip'],
     'meshtastic-web': ['build.tar'],
     'llama-cpp': ['cudart-llama-bin-win-cuda-13.5-x64.zip', 'llama-b12977-bin-macos-arm64.tar.gz', 'llama-b12977-bin-macos-x64.tar.gz', 'llama-b12977-bin-win-cpu-x64.zip', 'llama-b12977-bin-win-cuda-13.5-x64.zip', 'llama-b12977-bin-win-vulkan-arm64.zip', 'llama-b12977-bin-win-vulkan-x64.zip', 'llama-b12977-bin-ubuntu-vulkan-x64.tar.gz'],
+    imagemagick: ['x64.7z', 'arm64.7z', 'x64.cdx.json', 'macos-arm64.tar.xz', 'macos-arm64.cdx.json', 'linux-x64.tar.xz', 'HDRI-x64.7z', 'HDRI-macos-arm64.tar.xz'].map((x) => `ImageMagick-7.1.2-38-portable-Q16-${x}`).concat('ImageMagick-7.1.2-38-portable-Q8-x64.7z', 'ImageMagick-7.1.2-38-Windows.7z', 'ImageMagick-7.1.2-38.tar.xz'),
+    pandoc: ['pandoc-3.14-arm64-macOS.pkg', 'pandoc-3.14-arm64-macOS.zip', 'pandoc-3.14-linux-amd64.tar.gz', 'pandoc-3.14-wasm.zip', 'pandoc-3.14-windows-x86_64.msi', 'pandoc-3.14-windows-x86_64.zip', 'pandoc-3.14-x86_64-macOS.pkg', 'pandoc-3.14-x86_64-macOS.zip'],
     calibre: ['calibre-64bit-9.20.0.msi', 'calibre-arm64-9.20.0.msi', 'calibre-9.20.0.dmg', 'calibre-portable-installer-9.20.0.exe', 'calibre-9.20.0-x86_64.txz', 'calibre-9.20.0-arm64.txz', 'calibre-9.20.0.tar.xz'],
   };
 

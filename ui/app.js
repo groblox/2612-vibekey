@@ -1,61 +1,18 @@
 // VibeKey launcher UI — dependency-free ES module. All text is set via textContent (no innerHTML),
 // so manifest data from GitHub can never inject markup.
 
+import { convertPage } from './convert.js';
+import { $, api, count, el, fmtBytes } from './dom.js';
 import { appEmoji, appIcon, categoryEmoji, icon } from './glyphs.js';
 import { halftone } from './halftone.js';
 import { clock, paragraphs, record, subtitles, toWav } from './voice.js';
-
-const $ = (sel, root = document) => root.querySelector(sel);
-
-function el(tag, attrs = {}, ...kids) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === false || v == null) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'text') node.textContent = v;
-    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
-    else node.setAttribute(k, v === true ? '' : String(v));
-  }
-  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
-  return node;
-}
-
-async function api(path, { method = 'GET', body } = {}) {
-  const res = await fetch(`/api/${path}`, {
-    method,
-    headers: method === 'GET' ? {} : { 'content-type': 'application/json', 'x-vibekey': '1' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  let data = null;
-  try {
-    data = await res.json();
-  } catch {
-    /* non-JSON error body */
-  }
-  if (!res.ok) throw new Error(data?.error ?? `Request failed (${res.status})`);
-  return data;
-}
-
-const fmtBytes = (n) => {
-  if (n < 1024) return `${n} B`;
-  const units = ['KB', 'MB', 'GB', 'TB'];
-  let v = n / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`;
-};
-
-const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 const state = {
   data: null,
   view: 'discover',
   category: 'all',
   app: null, // id of the app whose page is open
-  onVoice: false, // the Voice to text page is open
+  page: null, // 'convert' or 'voice' while that page is open
   query: '',
   jobs: new Map(), // appId -> { jobId, progress, done }
   failures: new Map(), // appId -> message of the last failed install or update
@@ -83,6 +40,8 @@ const VIEWS = [
   ['kit', 'Power Kit'],
   ['updates', 'Updates'],
 ];
+/** Pages that work on a person's own files. Filled in below, where what they need exists. */
+const PAGES = {};
 const viewName = () => VIEWS.find(([k]) => k === state.view)[1];
 
 function toast(message, err = false) {
@@ -144,24 +103,24 @@ function readAddress() {
     /* a mangled address: fall through to the default view */
   }
   const before = state.app;
-  const wasOnVoice = state.onVoice;
-  state.onVoice = parts[0] === 'voice' && !!voiceApp();
+  const was = state.page;
+  state.page = Object.hasOwn(PAGES, parts[0]) && PAGES[parts[0]].available() ? parts[0] : null;
   if (parts[0] === 'app' && byId(parts[1])) state.app = parts[1];
-  else if (state.onVoice) state.app = null;
+  else if (state.page) state.app = null;
   else {
     state.app = null;
     state.view = Object.hasOwn(IN_VIEW, parts[0]) ? parts[0] : apps().some((a) => a.installed) ? 'installed' : 'discover';
     state.category = (state.data?.categories ?? []).includes(parts[1]) ? parts[1] : 'all';
   }
-  if (state.onVoice && !wasOnVoice) void loadVoice();
+  if (state.page && state.page !== was) void PAGES[state.page].enter();
   render();
-  if ((state.app && state.app !== before) || (state.onVoice && !wasOnVoice)) {
+  if ((state.app && state.app !== before) || (state.page && state.page !== was)) {
     window.scrollTo(0, $('#main').offsetTop);
     $('#headline').focus({ preventScroll: true });
   }
 }
 
-const onList = () => !state.app && !state.onVoice;
+const onList = () => !state.app && !state.page;
 const toList = () => go({ view: state.view, category: state.category });
 
 function clearSearch() {
@@ -185,9 +144,11 @@ function renderNav() {
       };
       return el('li', {}, leaf({ 'data-view': view, 'aria-current': current(onList() && state.view === view), onclick: open }, icon(view), label, apps().filter(IN_VIEW[view]).length));
     }),
-    voiceApp() ? el('li', {}, leaf({ 'data-view': 'voice', 'aria-current': current(state.onVoice), onclick: () => go({ page: 'voice' }) }, icon('voice'), voiceApp().manifest.name)) : '',
+    ...Object.entries(PAGES)
+      .filter(([, p]) => p.available())
+      .map(([id, p]) => el('li', {}, leaf({ 'data-view': id, 'aria-current': current(state.page === id), onclick: () => go({ page: id }) }, icon(id), p.title()))),
   );
-  const open = state.app ? byId(state.app).manifest.category : state.onVoice ? 'all' : state.category;
+  const open = state.app ? byId(state.app).manifest.category : state.page ? 'all' : state.category;
   const here = inView();
   $('#nav-cats').replaceChildren(
     ...state.data.categories.map((c) => {
@@ -427,7 +388,7 @@ async function loadVoice() {
   } catch (e) {
     toast(e.message, true);
   }
-  if (state.onVoice) render();
+  if (state.page === 'voice') render();
 }
 
 function renderVoice() {
@@ -536,14 +497,14 @@ function save(name, text) {
 async function transcribeFile(file, name = file.name) {
   if (voice.doing) return toast('Wait for the current recording to finish, or stop it.', true);
   Object.assign(voice, { name, doing: 'read', job: null, progress: null, segments: null, error: null });
-  if (state.onVoice) render();
+  if (state.page === 'voice') render();
   try {
     const body = (await toWav(file)) ?? file;
     const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'x-vibekey': '1', 'content-type': 'application/octet-stream' }, body });
     const started = await res.json();
     if (!res.ok) throw new Error(started.error);
     Object.assign(voice, { doing: 'listen', job: started.id, segments: [] });
-    if (state.onVoice) render();
+    if (state.page === 'voice') render();
     for (;;) {
       await new Promise((r) => setTimeout(r, 350));
       const job = await api(`jobs/${started.id}`);
@@ -560,10 +521,10 @@ async function transcribeFile(file, name = file.name) {
   }
   voice.doing = null;
   voice.job = null;
-  if (state.onVoice) render();
+  if (state.page === 'voice') render();
 }
 
-const stopTranscribing = () => voice.job && api(`transcribe-stop/${voice.job}`, { method: 'POST', body: {} }).catch((e) => toast(e.message, true));
+const stopTranscribing = () => voice.job && api(`stop/${voice.job}`, { method: 'POST', body: {} }).catch((e) => toast(e.message, true));
 
 async function startRecording() {
   voice.error = null;
@@ -594,6 +555,28 @@ function discardRecording() {
   render();
 }
 
+PAGES.convert = convertPage({
+  apps,
+  byId,
+  installing: (id) => state.jobs.has(id),
+  install: (a) => startJob(a, 'install'),
+  jobBlock: (a) => jobBlock(a),
+  redraw: () => state.page === 'convert' && render(),
+  note,
+  toast,
+});
+PAGES.voice = {
+  title: () => voiceApp().manifest.name,
+  available: () => !!voiceApp(),
+  enter: loadVoice,
+  render: renderVoice,
+  busy: () => !!voice.doing,
+  drop([file]) {
+    if ($('#voice-input')) void transcribeFile(file);
+    else toast('Set up Voice to text first.', true);
+  },
+};
+
 // ───────────── rendering: the page as a whole ─────────────
 
 const hero = { emoji: null, drawn: '' };
@@ -617,16 +600,16 @@ function render() {
   const same = f?.id ? `#${CSS.escape(f.id)}` : key && `${inCard ? `.card[data-id="${CSS.escape(inCard)}"] ` : ''}[data-${key}="${CSS.escape(f.dataset[key])}"]`;
 
   const a = state.app ? byId(state.app) : null;
-  if (!voiceApp()) state.onVoice = false;
+  if (state.page && !PAGES[state.page].available()) state.page = null;
   const list = onList();
-  const title = a?.manifest.name ?? (state.onVoice ? voiceApp().manifest.name : null);
+  const title = a?.manifest.name ?? (state.page ? PAGES[state.page].title() : null);
   document.title = title ? `${title} · VibeKey` : 'VibeKey';
   document.body.classList.toggle('on-app', !list);
   $('#grid').hidden = !list;
   $('#page').hidden = list;
   if (!list) $('#empty').hidden = true;
   renderNav();
-  const emoji = a ? renderApp(a) : state.onVoice ? renderVoice() : renderList();
+  const emoji = a ? renderApp(a) : state.page ? PAGES[state.page].render() : renderList();
   renderStatus();
   renderLog();
   drawHero(emoji);
@@ -770,7 +753,7 @@ async function followJob(appId, cur, name) {
       for (const w of r?.warnings ?? []) if (/not found/.test(w)) toast(w, true);
     }
     await refresh();
-    if (state.onVoice) await loadVoice();
+    if (state.page) await PAGES[state.page].enter(); // what it needed may be there now
   } catch (e) {
     state.jobs.delete(appId);
     toast(e.message, true);
@@ -973,7 +956,7 @@ $('#btn-check').addEventListener('click', checkUpdates);
 const showClosed = () => document.body.replaceChildren(el('p', { class: 'closed', text: 'VibeKey has closed. You can close this window.' }));
 $('#btn-quit').append(icon('quit'));
 $('#btn-quit').addEventListener('click', async () => {
-  const busy = state.jobs.size || voice.doing;
+  const busy = state.jobs.size || Object.values(PAGES).some((p) => p.busy());
   if (busy && !confirm('VibeKey is still working. Quit anyway?')) return;
   try {
     await api('quit', { method: 'POST', body: { force: true } });
@@ -985,14 +968,13 @@ $('#btn-quit').addEventListener('click', async () => {
 });
 $('#btn-voice').addEventListener('click', () => go({ page: 'voice' }));
 document.addEventListener('dragover', (e) => {
-  if (state.onVoice && e.dataTransfer?.types.includes('Files')) e.preventDefault();
+  if (state.page && e.dataTransfer?.types.includes('Files')) e.preventDefault();
 });
 document.addEventListener('drop', (e) => {
-  const file = e.dataTransfer?.files[0];
-  if (!state.onVoice || !file) return;
+  const files = [...(e.dataTransfer?.files ?? [])];
+  if (!state.page || !files.length) return;
   e.preventDefault();
-  if ($('#voice-input')) void transcribeFile(file);
-  else toast('Set up Voice to text first.', true);
+  PAGES[state.page].drop(files);
 });
 $('#btn-kit').addEventListener('click', () => go({ view: 'kit' }));
 $('#btn-health').addEventListener('click', openHealth);

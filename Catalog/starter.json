@@ -633,6 +633,77 @@
           "offlineNote": "Works offline; on Apple Silicon it needs Rosetta. Copy what you can off a failing drive before repairing it."
         }
       }
+    },
+    {
+      "id": "imagemagick",
+      "name": "ImageMagick",
+      "description": "Converts and edits pictures from the command line: over 200 formats, including iPhone (HEIC), camera RAW, Photoshop and SVG files. Convert files uses it.",
+      "category": "Creative & Retro",
+      "type": "github-release",
+      "repo": "ImageMagick/ImageMagick",
+      "asset": { "pattern": "ImageMagick-*-portable-Q16-x64.7z" },
+      "launch": { "kind": "exe", "path": "**/magick.exe", "args": ["-version"], "console": true },
+      "homepage": "https://imagemagick.org",
+      "license": "ImageMagick",
+      "tags": ["images", "photos", "convert", "heic", "raw", "cli"],
+      "platforms": {
+        "win32": {},
+        "darwin-arm64": {
+          "asset": { "pattern": "ImageMagick-*-portable-Q16-macos-arm64.tar.xz" },
+          "launch": { "kind": "exe", "path": "**/bin/magick", "args": ["-version"], "console": true }
+        }
+      }
+    },
+    {
+      "id": "pandoc",
+      "name": "Pandoc",
+      "description": "Converts text documents between Markdown, Word, HTML, EPUB, LaTeX and many other formats, from the command line. Convert files uses it.",
+      "category": "Productivity",
+      "type": "github-release",
+      "repo": "jgm/pandoc",
+      "asset": { "pattern": "pandoc-*-windows-x86_64.zip" },
+      "launch": { "kind": "exe", "path": "**/pandoc.exe", "args": ["--version"], "console": true },
+      "homepage": "https://pandoc.org",
+      "license": "GPL-2.0",
+      "tags": ["documents", "markdown", "convert", "cli"],
+      "platforms": {
+        "win32": {},
+        "darwin-arm64": {
+          "asset": { "pattern": "pandoc-*-arm64-macOS.zip" },
+          "launch": { "kind": "exe", "path": "**/bin/pandoc", "args": ["--version"], "console": true }
+        },
+        "darwin-x64": {
+          "asset": { "pattern": "pandoc-*-x86_64-macOS.zip" },
+          "launch": { "kind": "exe", "path": "**/bin/pandoc", "args": ["--version"], "console": true }
+        }
+      }
+    },
+    {
+      "id": "libreoffice",
+      "name": "LibreOffice",
+      "description": "A full office suite: opens, edits and saves Word, Excel and PowerPoint files, and turns them into PDFs. Convert files uses it.",
+      "category": "Productivity",
+      "type": "download",
+      "url": "https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.3.1/win/x86_64/LibreOffice_26.8.3.1_Win_x86-64.msi",
+      "version": "26.8.3",
+      "sha256": "0e6918c273eabbdbbd800ee0dacbbf130a14c13c2e4cec861b06dd59e015bf94",
+      "launch": { "kind": "exe", "path": "**/soffice.exe", "args": ["-env:UserInstallation={dataUrl}/profile"] },
+      "homepage": "https://www.libreoffice.org",
+      "license": "MPL-2.0",
+      "tags": ["office", "documents", "spreadsheets", "word", "excel", "pdf", "offline"],
+      "platforms": {
+        "win32": {},
+        "darwin-arm64": {
+          "url": "https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.3.1/mac/aarch64/LibreOffice_26.8.3.1_MacOS_aarch64.dmg",
+          "sha256": "66524a2350123ab7dfd48c76be86f3e8e371fb2e2acb606cd0e734e9aa455454",
+          "launch": { "kind": "exe", "path": "**/LibreOffice.app/Contents/MacOS/soffice", "args": ["-env:UserInstallation={dataUrl}/profile"] }
+        },
+        "darwin-x64": {
+          "url": "https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.3.1/mac/x86_64/LibreOffice_26.8.3.1_MacOS_x86-64.dmg",
+          "sha256": "b9d0061af6f447c2aa3a866a11a77d66e56fe1b7cbd7020442ade7a92a3a6f6b",
+          "launch": { "kind": "exe", "path": "**/LibreOffice.app/Contents/MacOS/soffice", "args": ["-env:UserInstallation={dataUrl}/profile"] }
+        }
+      }
     }
   ]
 }

@@ -182,6 +182,19 @@ code { padding: 1px 5px; border-radius: 3px; background: var(--hi); font: .86em 
 .transcript p { margin-bottom: 1em; overflow-wrap: anywhere; }
 #voice-tools { margin: 0 0 18px; }
 
+/* ---- Middle: Convert files ---- */
+.files { margin-bottom: 26px; }
+#convert-needs { margin-bottom: 22px; }
+.files-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+.files-head .section { display: block; margin: 0; text-transform: none; letter-spacing: 0; font-size: 1rem; color: var(--ink); }
+.to { margin-left: auto; color: var(--dim); }
+.to select { min-height: 32px; margin-left: 6px; padding: 2px 8px; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); color: var(--ink); }
+.file { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(5.5em, auto); align-items: center; gap: 4px 12px; min-height: 42px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+.file .name { overflow-wrap: anywhere; }
+.file .size { color: var(--dim); font-variant-numeric: tabular-nums; }
+.file > :nth-child(4) { justify-self: end; }
+.file :is(.bar, .failure) { grid-column: 2 / -1; }
+
 /* ---- Right: a timeline ---- */
 .rail-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; font: 400 1.16rem var(--sans); letter-spacing: -.012em; }
 .rail-head .link { font-size: .84rem; color: var(--dim); text-decoration: none; }

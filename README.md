@@ -64,7 +64,7 @@ Also keep in mind that a laptop and a small battery or power station go much fur
 
 ## Using the launcher
 
-**Left:** the find box (press `/`), five lists and the categories. *Favorites* are the apps you starred, *Installed* is what is in the folder, *Discover* is everything available on this system, then *Power Kit* and *Updates*. Opening a category shows its apps; a filled dot means installed. The button at the top switches between light and dark; until you press it, VibeKey follows the system.
+**Left:** the find box (press `/`), five lists and the categories. *Favorites* are the apps you starred, *Installed* is what is in the folder, *Discover* is everything available on this system, then *Power Kit* and *Updates*. Below them are two tools of VibeKey's own, [Convert files](#convert-files) and [Voice to text](#voice-to-text). Opening a category shows its apps; a filled dot means installed. The button at the top switches between light and dark; until you press it, VibeKey follows the system.
 
 **Middle:** the list, with **Install**, **Launch** or **Update** on each card and a star for Favorites. Click a card to open the app's own page:
 
@@ -123,6 +123,9 @@ Also keep in mind that a laptop and a small battery or power station go much fur
 | bottom | W M | System monitor |
 | yt-dlp | W M | Video and audio downloader |
 | FFmpeg | W M | Audio and video conversion |
+| ImageMagick | W, M (Apple processors) | Picture conversion and editing |
+| Pandoc | W M | Document conversion |
+| LibreOffice | W M | Office suite |
 | mpv | W M | Media player |
 | LocalSend | W M | Send files to nearby devices without internet |
 | DOSBox Staging | W M | Run DOS programs and games |
@@ -166,6 +169,27 @@ Then choose or drop in an audio or video file, or press **Record**. The text can
 - Most files are read by the browser. For the rest, install **FFmpeg** from Discover.
 - On the command line: `vibekey transcribe talk.wav`, or `--json` for times. Files other than 16-bit mono WAV need FFmpeg there.
 - Uninstalling also deletes the model.
+
+### Convert files
+
+Open **Convert files** on the left, choose or drop in files, and pick what each kind should become. Results go to `Data/converted/`; the originals are not touched and nothing is overwritten.
+
+| Files | Can become | Tool | Download |
+|---|---|---|---|
+| Pictures: JPG, PNG, WebP, HEIC, TIFF, SVG, PSD, camera RAW and more | JPG, PNG, WebP, AVIF, JPEG XL, GIF, TIFF, BMP, ICO, PDF | ImageMagick | 12 MB |
+| Video | MP4, MKV, MOV, WebM, GIF, or only the sound | FFmpeg | 110 MB |
+| Sound | MP3, M4A, WAV, FLAC, OGG, Opus, AIFF | FFmpeg | 110 MB |
+| Text: Markdown, Word, HTML, EPUB, LaTeX | Each other, plain text | Pandoc | 43 MB |
+| Office files | PDF, Word, Excel, PowerPoint, OpenDocument, CSV | LibreOffice | 375 MB (1.6 GB installed) |
+| E-books, PDF | EPUB, MOBI, AZW3, PDF; PDF pages as pictures | calibre | 300 MB |
+| ZIP and tar archives | Each other | Built into the system | – |
+
+- VibeKey installs a tool the first time a conversion needs it, after asking. They also appear as apps of their own.
+- Video that only needs another container (MKV to MP4, say) is copied without loss, which takes seconds. Otherwise it is encoded again.
+- PDF to Word or text is a best guess: a PDF does not store paragraphs or tables. Scanned pages have no text to convert.
+- A spreadsheet with several sheets, or a PDF turned into pictures, gives a folder of files.
+- Intel Macs have no ImageMagick build. The system's own converter is used instead, for the usual formats.
+- On the command line: `vibekey convert photo.heic --to jpg`. The result goes beside the file, or into `--out <folder>`.
 
 ### Recovering a damaged drive (PhotoRec, TestDisk)
 
@@ -211,13 +235,14 @@ VibeKeyFiles/
 │  ├─ .rollback/<id>/              the previous version
 │  └─ .staging/                    scratch space for installs
 ├─ Apps-mac/, Apps-mac-intel/      installed on a Mac
+├─ Data/converted/                 results of Convert files
 └─ Data/<id>/                      your data for each app
    └─ .vibekey/                    the launcher's page, update and GitHub cache
 ```
 
 **To back up or move**, copy the program and `VibeKeyFiles` with the launcher closed.
 
-**Your data.** Tools that accept a data location are pointed at `Data/<id>/`: Kiwix, llama.cpp, calibre, PhotoRec, TestDisk, Jardin and the thermal printer. Updating, rolling back and uninstalling leave `Data/` alone; only `vibekey remove <id> --purge` deletes it. Settings a tool insists on keeping in its own folder (Flow Launcher's `UserData/`) follow it through updates and rollbacks, wait in `Data/<id>/.persist/` after an uninstall, and return with the next install. Other tools keep settings wherever they normally would.
+**Your data.** Tools that accept a data location are pointed at `Data/<id>/`: Kiwix, llama.cpp, calibre, LibreOffice, PhotoRec, TestDisk, Jardin and the thermal printer. Updating, rolling back and uninstalling leave `Data/` alone; only `vibekey remove <id> --purge` deletes it. Settings a tool insists on keeping in its own folder (Flow Launcher's `UserData/`) follow it through updates and rollbacks, wait in `Data/<id>/.persist/` after an uninstall, and return with the next install. Other tools keep settings wherever they normally would.
 
 ### `config.json`
 
@@ -260,6 +285,7 @@ install <id…>       update <id…> | --all
 rollback <id>       remove <id> [--purge]     --purge also deletes Data/<id>/
 launch <id>         open <id>                 open = show the app's folder
 transcribe <file> [--json]                    recording to text
+convert <file…> --to <format> [--out <dir>]   without --to, lists the formats
 add-github <owner/repo|url> [--save] [--install] [--json]
 pin <id> | unpin <id>
 catalog list | enable <name> | disable <name>
@@ -290,7 +316,7 @@ Install warnings are recorded in `Apps/<id>/.vibekey.json`. `health` lists broke
 ## Limits
 
 - **"Portable" means VibeKey and its own files.** VibeKey writes nothing to the Windows Registry or system folders, but it cannot control what every program does. Arduino IDE keeps board packages in your user profile, some tools use the system temp folder, Mac apps may use `~/Library`, and chat history from web tools stays in your browser. Only some tools have been checked.
-- **Kiwix, PhotoRec, TestDisk and Voice to text are pinned versions.** They change only when the catalog is edited.
+- **Kiwix, PhotoRec, TestDisk, LibreOffice and Voice to text are pinned versions.** They change only when the catalog is edited.
 - **It is not a sandbox.** Setup steps and installed programs run with your permissions.
 - **macOS has had less testing** than Windows: automated installs only, no hands-on use.
 

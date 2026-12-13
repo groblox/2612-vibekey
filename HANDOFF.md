@@ -1,6 +1,6 @@
 # Handoff
 
-State of VibeKey as of **2026-12-13**, with pull requests #13, #17, #18, #19 and the packaging one stacked on each other and not yet merged. For whoever picks this up next, person or coding agent.
+State of VibeKey as of **2026-12-13**, with pull requests #13, #17, #18, #19, #21 and the file converter stacked on each other and not yet merged. For whoever picks this up next, person or coding agent.
 
 ## Start here
 
@@ -18,7 +18,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 ## Where things stand
 
 - `main` ends at PR #11. Merge the open pull requests in order, oldest first; each is based on the one before.
-- Catalogs: 28 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
+- Catalogs: 31 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
 - The repository is private.
 
 | Change | PR |
@@ -33,7 +33,8 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | Review fixes: settings kept on uninstall and rollback, no stalls, no stale builds | #17 |
 | Paper look, app pages, Update all | #18 |
 | Voice to text, `models` in manifests | #19 |
-| One program file for Windows and one for macOS | closes #20 |
+| One program file for Windows and one for macOS | #21 |
+| Convert files; ImageMagick, Pandoc, LibreOffice; `.7z` and `.tar.xz` packages | closes #22 |
 
 ## Decisions, and why
 
@@ -55,6 +56,8 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | Parakeet Ultra for speech, not Whisper or Apple's | As accurate as Whisper large-v3-turbo and seven times faster on a processor alone (below), and the same on Windows and Mac. Apple's needs macOS 26 and a native app, so it cannot serve Windows at all |
 | sherpa-onnx to run it | Small prebuilt programs for all three systems. whisper.cpp publishes none for the Mac |
 | Models in `Data/`, not `Apps/` | Updates and rollbacks of the program would otherwise copy or lose 670 MB |
+| Convert files drives five known tools | No single program covers pictures, video, documents and e-books well. Each is downloaded only when a conversion needs it, so VibeKey itself does not grow |
+| LibreOffice from its download archive, pinned | The normal address loses a version as soon as the next one is out |
 | No UI build step, one runtime dependency | Keeps the folder small and easy to repair offline |
 
 ### Speech models compared
@@ -72,7 +75,7 @@ Apple's model was not tested here: it needs a Mac.
 
 ## What has been verified
 
-**Automated:** 337 tests pass with 3 skipped on the development PC; CI runs them on three systems. The live test (81 checks) passed. CI installed every public tool on Apple Silicon, Intel Mac and Windows runners on the last pull request.
+**Automated:** 357 tests pass with 3 skipped on the development PC; CI runs them on three systems. The live test (89 checks) passed. CI installed every public tool on Apple Silicon, Intel Mac and Windows runners on the last pull request.
 
 **By hand, on one Windows 11 PC:**
 
@@ -80,6 +83,7 @@ Apple's model was not tested here: it needs a Mac.
 - llama.cpp: installed, launched and answered a chat request with a tiny test model; its device list showed the graphics card.
 - calibre, TestDisk, QPhotoRec, Jardin, thermal printer status: started. Jardin's page rendered.
 - Voice to text: a fresh install from the launcher, reuse of a model placed in a Hugging Face cache, an MP3, an MKV, a simulated microphone, stopping, copying and subtitles.
+- Convert files: 119 conversions, every format offered for 16 kinds of sample, and an iPhone-type HEIC picture. Each result was recognised by its first bytes; a handful were opened and read.
 - The packaged `VibeKey.exe`: start, install, second start, Quit, and ending 12 seconds after its Edge window was closed.
 - Uninstall kept `Data/`.
 - Registry, user environment variables and profile folders compared before and after for the #11 tools: no new entries.
@@ -92,6 +96,8 @@ Apple's model was not tested here: it needs a Mac.
 - Running from a USB drive moved between computers.
 - Running the whole kit with the network off.
 - Voice to text with a real microphone, and in languages other than English.
+- Convert files with old or complicated Office documents, DRM-free store e-books, or each make of camera RAW file.
+- Unpacking `.7z` on an early Windows 10, whose `tar` may not know the format. ImageMagick is the only entry that needs it.
 - Which device llama.cpp actually computed on.
 - Whether the tools from before #11 write outside the folder.
 
@@ -101,7 +107,7 @@ Roughly in order of how much they would hurt.
 
 1. **The programs are not signed**, so Windows and macOS warn on first start. Removing that needs a paid Apple Developer account and a Windows code-signing certificate.
 2. **A busy port is mistaken for the app** (`launch.ts`): if anything answers on `openUrl`, that page is opened.
-3. **Pinned downloads age silently.** Nothing reports a newer Kiwix, TestDisk or sherpa-onnx, or a newer Node.js for the product (`scripts/package.mjs`).
+3. **Pinned downloads age silently.** Nothing reports a newer Kiwix, TestDisk, LibreOffice or sherpa-onnx, or a newer Node.js for the product (`scripts/package.mjs`).
 4. The macOS TestDisk and PhotoRec builds are Intel only and will stop working if Rosetta goes away.
 5. `package.json` says MIT but there is no `LICENSE` file.
 
