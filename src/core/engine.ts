@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadCatalog, saveUserManifest, type CatalogSource } from './catalog.js';
 import { loadConfig, saveConfig, type VibeKeyConfig } from './config.js';
-import { ArchiveError, extractDmg, extractTar, extractZip, gunzipFiles, looksLikeZip, type ExtractOptions } from './extract.js';
+import { ArchiveError, bunzip2File, extractDmg, extractMsi, extractTar, extractZip, gunzipFiles, looksLikeZip, type ExtractOptions } from './extract.js';
 import { globToRegExp, hasGlob, matchAsset } from './glob.js';
 import { GithubClient, type GhRelease } from './github.js';
 import { installerEnv, installerHome, runInstaller } from './installer.js';
@@ -11,7 +11,10 @@ import { pinVenv, relocateVenv, type RegRunner } from './contain.js';
 import { guardedMove, setupFingerprints } from './gitguard.js';
 import {
   assertManifest,
+  expandPlaceholders,
   isExternalReference,
+  urlFileName,
+  type DownloadManifest,
   type GithubInstallerManifest,
   type GithubReleaseManifest,
   type GithubRepoManifest,
@@ -230,8 +233,26 @@ export class Engine {
 
   /** Environment an installed app is started with. */
   appEnv(id: string): NodeJS.ProcessEnv {
-    const m = this.getInstalled(id)?.manifest;
-    return m?.type === 'github-installer' ? installerEnv(this.paths, m, this.baseEnv(id), this.platform) : this.baseEnv(id);
+    const info = this.getInstalled(id);
+    const m = info?.manifest;
+    if (m?.type === 'github-installer') return installerEnv(this.paths, m, this.baseEnv(id), this.platform);
+    return m ? this.withManifestEnv(m, this.baseEnv(id), this.placeholders(id, this.resolveAppRoot(info!))) : this.baseEnv(id);
+  }
+
+  /** What `{app}`, `{data}`, `{root}` and `{home}` stand for in this package's env values and arguments. */
+  placeholders(id: string, appRoot: string = this.appDir(id)): Record<string, string> {
+    const info = this.getInstalled(id);
+    return {
+      app: appRoot,
+      data: path.join(this.paths.data, id),
+      root: this.paths.root,
+      ...(info?.method === 'installer' ? { home: installerHome(this.paths, id) } : {}),
+    };
+  }
+
+  private withManifestEnv(m: PackageManifest, env: NodeJS.ProcessEnv, vars: Record<string, string>): NodeJS.ProcessEnv {
+    for (const [key, value] of Object.entries(m.env ?? {})) env[key] = expandPlaceholders(value, vars);
+    return env;
   }
 
   /** Fix up anything that recorded where the portable folder used to be. */
@@ -423,12 +444,16 @@ export class Engine {
           assetUrl: `${this.github.apiBase}/repos/${m.repo}/contents/${file}?ref=${encodeURIComponent(rel.tag_name)}`,
         };
       }
+      case 'download':
+        return { version: m.version, assetName: urlFileName(m.url), assetUrl: m.url };
       case 'local-app':
         return { version: 'local' };
     }
   }
 
-  async checkOne(m: PackageManifest): Promise<UpdateInfo> {
+  async checkOne(manifest: PackageManifest): Promise<UpdateInfo> {
+    // A pinned download only changes when the catalog does; the copy recorded at install never would.
+    const m = manifest.type === 'download' ? (this.findManifest(manifest.id) ?? manifest) : manifest;
     const installed = this.getInstalled(m.id);
     const base = { id: m.id, checkedAt: new Date().toISOString(), ...(installed ? { installed: installed.version } : {}) };
     if (m.type === 'local-app') {
@@ -532,6 +557,7 @@ export class Engine {
       let info: InstalledInfo;
       switch (m.type) {
         case 'github-release':
+        case 'download':
           info = await this.buildRelease(m, stage, dl, progress, warnings);
           break;
         case 'github-repo':
@@ -579,8 +605,8 @@ export class Engine {
     if (!findByGlob(stage, l.path)) warnings.push(`Launch target "${l.path}" was not found in the package — check the manifest's launch.path.`);
   }
 
-  private async buildRelease(m: GithubReleaseManifest, stage: string, dl: string, progress: ProgressFn, warnings: string[]): Promise<InstalledInfo> {
-    progress({ phase: 'resolve', message: `Resolving ${m.repo}` });
+  private async buildRelease(m: GithubReleaseManifest | DownloadManifest, stage: string, dl: string, progress: ProgressFn, warnings: string[]): Promise<InstalledInfo> {
+    progress({ phase: 'resolve', message: m.type === 'download' ? `Fetching ${m.name} ${m.version}` : `Resolving ${m.repo}` });
     const r = await this.resolve(m);
     progress({ phase: 'download', message: r.assetName });
     const got = await this.github.download(r.assetUrl!, dl, {
@@ -593,15 +619,15 @@ export class Engine {
       if (expected.toLowerCase() !== got.sha256) throw new Error(`SHA-256 mismatch for ${r.assetName}: expected ${expected}, got ${got.sha256}`);
     } else warnings.push('No SHA-256 published for this asset; only size was verified.');
     progress({ phase: 'extract' });
-    await this.unpack(m, r.assetName!, dl, stage);
+    await this.unpack(r.assetName!, dl, stage, m.type === 'download' ? m : { ...m, saveAs: m.asset.saveAs });
     return {
       id: m.id,
       type: m.type,
       version: r.version,
       installedAt: new Date().toISOString(),
-      method: 'release',
+      method: m.type === 'download' ? 'download' : 'release',
       manifest: m,
-      source: { repo: m.repo, ...(r.tag ? { tag: r.tag } : {}), ...(r.assetName ? { assetName: r.assetName } : {}), sha256: got.sha256, size: got.size },
+      source: { ...(m.type === 'download' ? {} : { repo: m.repo }), ...(r.tag ? { tag: r.tag } : {}), ...(r.assetName ? { assetName: r.assetName } : {}), sha256: got.sha256, size: got.size },
     };
   }
 
@@ -642,11 +668,23 @@ export class Engine {
   }
 
   /** Turn one downloaded release asset into the contents of `stage`. */
-  private async unpack(m: GithubReleaseManifest, assetName: string, dl: string, stage: string): Promise<void> {
+  private async unpack(assetName: string, dl: string, stage: string, m: { stripTopLevel?: boolean; gunzip?: boolean; saveAs?: string }): Promise<void> {
     const mac = this.platform === 'darwin';
     const opts: ExtractOptions = { stripTopLevel: m.stripTopLevel !== false, allowSymlinks: mac };
     try {
-      if (/\.dmg$/i.test(assetName)) {
+      if (/\.msi$/i.test(assetName) && this.platform === 'win32') {
+        await extractMsi(dl, stage);
+        return;
+      }
+      if (/\.tar\.bz2$/i.test(assetName) && mac) {
+        const tar = `${dl}.tar`;
+        try {
+          await bunzip2File(dl, tar);
+          await extractTar(tar, stage, opts);
+        } finally {
+          this.rmrf(tar);
+        }
+      } else if (/\.dmg$/i.test(assetName)) {
         if (!mac) throw new Error(`"${assetName}" is a macOS disk image and can only be installed on a Mac.`);
         await extractDmg(dl, stage);
       } else if (/\.(tar|tar\.gz|tgz)$/i.test(assetName)) {
@@ -656,7 +694,7 @@ export class Engine {
       } else if (/\.(7z|rar|gz|xz|bz2|msi|msix|appx|pkg)$/i.test(assetName)) {
         throw new Error(`Unsupported asset type "${assetName}" — VibeKey installs .zip, .tar.gz and .dmg archives and single executables.`);
       } else {
-        const target = resolveInside(stage, m.asset.saveAs ?? assetName, 'asset.saveAs');
+        const target = resolveInside(stage, m.saveAs ?? assetName, 'saveAs');
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.copyFileSync(dl, target);
         if (mac) fs.chmodSync(target, 0o755);
@@ -718,7 +756,7 @@ export class Engine {
   private async runSetup(m: GithubRepoManifest, cwd: string, progress: ProgressFn): Promise<void> {
     for (const step of m.setup ?? []) {
       progress({ phase: 'setup', message: [step.command, ...(step.args ?? [])].join(' ') });
-      await runCommand(step.command, step.args ?? [], { cwd, env: this.baseEnv(m.id) });
+      await runCommand(step.command, step.args ?? [], { cwd, env: this.withManifestEnv(m, this.baseEnv(m.id), this.placeholders(m.id, cwd)) });
     }
   }
 

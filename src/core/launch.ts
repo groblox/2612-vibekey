@@ -3,6 +3,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { UNSET_HOST_SETTINGS } from './contain.js';
 import { findByGlob, isAppBundle, type Engine } from './engine.js';
+import { globToRegExp, hasGlob } from './glob.js';
+import { expandPlaceholders } from './manifest.js';
 import { defaultSpawner, prependPath, shellCommand, type Spawner } from './proc.js';
 
 export interface LaunchPlan {
@@ -64,7 +66,7 @@ const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
  * Terminal does not inherit our environment: every variable VibeKey changed has to be written into the
  * script. Only the changes are written, so tokens in the user's environment never reach the disk.
  */
-function openInTerminal(spawner: Spawner, cwd: string, argv: string[], env: NodeJS.ProcessEnv, contained = false): void {
+function openInTerminal(spawner: Spawner, cwd: string, argv: string[], env: NodeJS.ProcessEnv, contained = false, binDir = cwd): void {
   const script = path.join(env.VIBEKEY_DATA_DIR!, 'launch.command');
   const lines = [
     '#!/bin/sh',
@@ -73,7 +75,7 @@ function openInTerminal(spawner: Spawner, cwd: string, argv: string[], env: Node
     ...Object.entries(env)
       .filter(([k, v]) => v !== undefined && /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && (/^VIBEKEY_(ROOT|APP_DIR|DATA_DIR)$/.test(k) || process.env[k] !== v))
       .map(([k, v]) => `export ${k}=${shellQuote(v!)}`),
-    `export PATH=${shellQuote(cwd)}:"$PATH"`,
+    `export PATH=${shellQuote(binDir)}:"$PATH"`,
     `cd ${shellQuote(cwd)} || exit 1`,
     argv.map(shellQuote).join(' '),
     'exec "${SHELL:-/bin/zsh}" -i',
@@ -82,6 +84,21 @@ function openInTerminal(spawner: Spawner, cwd: string, argv: string[], env: Node
   fs.chmodSync(script, 0o755);
   spawner('open', [script], {});
 }
+
+/** Replace `*.ext` with the names of the matching files in `dir`; `missing` is the first pattern that found none. */
+function expandFiles(args: string[], dir: string): { args: string[]; missing?: string } {
+  let missing: string | undefined;
+  const out = args.flatMap((a) => {
+    if (!hasGlob(a) || a.startsWith('-') || /[\\/]/.test(a)) return [a];
+    const re = globToRegExp(a);
+    const hits = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => re.test(n) && !n.startsWith('-') && fs.statSync(path.join(dir, n)).isFile()).sort() : [];
+    if (!hits.length) missing ??= a;
+    return hits.length ? hits : [a];
+  });
+  return { args: out, ...(missing ? { missing } : {}) };
+}
+
+const cmdQuote = (a: string): string => (/[\s&|<>^()]/.test(a) || a === '' ? `"${a}"` : a);
 
 /** Windows: a new terminal window that stays open after the command finishes. */
 function openInCmd(spawner: Spawner, id: string, cwd: string, commandLine: string, env: NodeJS.ProcessEnv): void {
@@ -127,8 +144,11 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
     case 'exe': {
       const exe = findByGlob(appRoot, launch.path);
       if (!exe) throw new Error(`Launch target "${launch.path}" not found in ${appRoot}. Reinstall, or fix launch.path in the manifest.`);
-      const args = launch.args ?? [];
-      const cwd = info.method === 'installer' ? appRoot : path.dirname(exe);
+      const filled = (launch.args ?? []).map((a) => expandPlaceholders(a, engine.placeholders(id, appRoot)));
+      // Where the program's own folder is, and where it is started from: not always the same.
+      const binDir = info.method === 'installer' ? appRoot : path.dirname(exe);
+      const cwd = launch.workdir === 'data' ? env.VIBEKEY_DATA_DIR! : binDir;
+      const { args, missing } = launch.workdir === 'data' ? expandFiles(filled, cwd) : { args: filled, missing: undefined };
       const plan: LaunchPlan = { id, kind: 'exe', description: `${path.basename(exe)} ${args.join(' ')}`.trim(), file: exe, args, cwd, ...(launch.openUrl ? { url: launch.openUrl } : {}), console: launch.console === true, started: false };
       if (ctx.dryRun) return plan;
       // A web app that is already up only needs its page: a second server would fight over the port.
@@ -136,40 +156,46 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
         openExternal(launch.openUrl, spawner);
         return { ...plan, description: `open ${launch.openUrl}`, started: true };
       }
+      if (missing) throw new Error(`Nothing to open yet: put ${missing} files in Data/${id}/ first.${m.offlineNote ? ` ${m.offlineNote}` : ''}`);
       if (engine.platform === 'darwin' && isAppBundle(exe)) {
         spawner('open', ['-n', exe, ...(args.length ? ['--args', ...args] : [])], { cwd, env });
       } else if (engine.platform === 'darwin' && launch.console) {
-        openInTerminal(spawner, cwd, [exe, ...args], env, info.method === 'installer');
+        openInTerminal(spawner, cwd, [exe, ...args], env, info.method === 'installer', binDir);
       } else if (engine.platform === 'win32' && /\.(bat|cmd)$/i.test(exe)) {
         // Batch files need a shell; `start` gives them their own window.
-        const cmdline = `start "VibeKey: ${id}" /D "${cwd}" "${exe}" ${args.join(' ')}`.trimEnd();
+        const cmdline = `start "VibeKey: ${id}" /D "${cwd}" "${exe}" ${args.map(cmdQuote).join(' ')}`.trimEnd();
         spawner(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', cmdline], { cwd, env, verbatim: true });
       } else if (engine.platform === 'win32' && launch.console) {
         // Open a terminal with the app's folder on PATH so the tool is usable straight away.
-        openInCmd(spawner, id, cwd, `"${exe}" ${args.join(' ')}`, prependPath(env, cwd));
+        openInCmd(spawner, id, cwd, `"${exe}" ${args.map(cmdQuote).join(' ')}`, prependPath(env, binDir));
       } else {
-        spawner(exe, args, { cwd, env: prependPath(env, cwd) });
+        spawner(exe, args, { cwd, env: prependPath(env, binDir) });
       }
       // Loading a large Python app from a USB drive can take minutes.
       if (launch.openUrl) openWhenUp(launch.openUrl, spawner, ctx.fetchImpl ?? fetch, 5 * 60_000);
       return { ...plan, started: true };
     }
     case 'command': {
-      const sc = shellCommand(launch.command, launch.args ?? []);
+      const args = (launch.args ?? []).map((a) => expandPlaceholders(a, engine.placeholders(id, appRoot)));
+      const sc = shellCommand(launch.command, args);
       const plan: LaunchPlan = {
         id,
         kind: 'command',
-        description: [launch.command, ...(launch.args ?? [])].join(' '),
+        description: [launch.command, ...args].join(' '),
         file: launch.command,
-        args: launch.args ?? [],
+        args,
         cwd: appRoot,
         ...(launch.openUrl ? { url: launch.openUrl } : {}),
         started: false,
       };
       if (ctx.dryRun) return plan;
-      const argv = [launch.command, ...(launch.args ?? [])];
+      if (launch.openUrl && (await reachable(launch.openUrl, ctx.fetchImpl ?? fetch))) {
+        openExternal(launch.openUrl, spawner);
+        return { ...plan, description: `open ${launch.openUrl}`, started: true };
+      }
+      const argv = [launch.command, ...args];
       if (launch.console && engine.platform === 'darwin') openInTerminal(spawner, appRoot, argv, env);
-      else if (launch.console && engine.platform === 'win32') openInCmd(spawner, id, appRoot, argv.map((a) => (/[\s&|<>^()]/.test(a) || a === '' ? `"${a}"` : a)).join(' '), env);
+      else if (launch.console && engine.platform === 'win32') openInCmd(spawner, id, appRoot, argv.map(cmdQuote).join(' '), env);
       else spawner(sc.file, sc.args, { cwd: appRoot, env, verbatim: sc.verbatim });
       if (launch.openUrl) openWhenUp(launch.openUrl, spawner, ctx.fetchImpl ?? fetch);
       return { ...plan, started: true };

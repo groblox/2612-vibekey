@@ -478,6 +478,106 @@
       "license": "GPL-3.0",
       "tags": ["meshtastic", "lora", "mesh", "radio", "offline", "power-kit"],
       "offlineNote": "Use Chrome or Edge for USB and Bluetooth radios."
+    },
+    {
+      "id": "kiwix",
+      "name": "Kiwix (offline maps & Wikipedia)",
+      "description": "Opens .zim archives in your browser with no internet: OpenStreetMap country maps, Wikipedia, medical and repair references.",
+      "category": "Maps & 3D",
+      "type": "download",
+      "url": "https://download.kiwix.org/release/kiwix-tools/kiwix-tools_win-x86_64-3.8.1.zip",
+      "version": "3.8.1",
+      "sha256": "fcd01ed2b93e9a68632c7863c83b9f66bf64406a66357be1df7b8b75596f3e45",
+      "launch": { "kind": "exe", "path": "**/kiwix-serve.exe", "args": ["--address=127.0.0.1", "--port=8791", "--skipInvalid", "*.zim"], "openUrl": "http://127.0.0.1:8791", "console": true, "workdir": "data" },
+      "homepage": "https://kiwix.org",
+      "license": "GPL-3.0",
+      "tags": ["maps", "offline", "wikipedia", "power-kit"],
+      "offlineNote": "Download maps first (maps_en_* at download.kiwix.org/zim/maps/) into Data/kiwix/. After adding files, close the server window and launch again.",
+      "platforms": {
+        "win32": {},
+        "darwin-arm64": {
+          "url": "https://download.kiwix.org/release/kiwix-tools/kiwix-tools_macos-arm64-3.8.2.tar.gz",
+          "version": "3.8.2",
+          "sha256": "5c64d43176627e558a117146b02ea36b7da2b0cd3a332cbff075cde05d9585f9",
+          "launch": { "kind": "exe", "path": "**/kiwix-serve", "args": ["--address=127.0.0.1", "--port=8791", "--skipInvalid", "*.zim"], "openUrl": "http://127.0.0.1:8791", "console": true, "workdir": "data" }
+        },
+        "darwin-x64": {
+          "url": "https://download.kiwix.org/release/kiwix-tools/kiwix-tools_macos-x86_64-3.8.2.tar.gz",
+          "version": "3.8.2",
+          "sha256": "ae341280e97ad5902e7a4282a24340eac7d7061c267661c0ef2a88a34547f247",
+          "launch": { "kind": "exe", "path": "**/kiwix-serve", "args": ["--address=127.0.0.1", "--port=8791", "--skipInvalid", "*.zim"], "openUrl": "http://127.0.0.1:8791", "console": true, "workdir": "data" }
+        }
+      }
+    },
+    {
+      "id": "calibre",
+      "name": "calibre",
+      "description": "E-book library: keeps, converts and reads books and manuals, and sends them to e-readers.",
+      "category": "Productivity",
+      "type": "github-release",
+      "repo": "kovidgoyal/calibre",
+      "asset": { "pattern": "calibre-64bit-*.msi" },
+      "env": { "CALIBRE_CONFIG_DIRECTORY": "{data}/config", "CALIBRE_CACHE_DIRECTORY": "{data}/cache" },
+      "launch": { "kind": "exe", "path": "**/calibre.exe", "args": ["--with-library={data}/library"] },
+      "homepage": "https://calibre-ebook.com",
+      "license": "GPL-3.0",
+      "tags": ["ebooks", "library", "reader", "offline", "power-kit"],
+      "offlineNote": "Add your books and manuals to the library while you still have them to download.",
+      "platforms": {
+        "win32": {},
+        "darwin": {
+          "asset": { "pattern": "calibre-*.dmg" },
+          "launch": { "kind": "exe", "path": "**/calibre.app/Contents/MacOS/calibre", "args": ["--with-library={data}/library"] }
+        }
+      }
+    },
+    {
+      "id": "photorec",
+      "name": "PhotoRec (recover files)",
+      "description": "Recovers deleted photos and documents from damaged or formatted drives and memory cards, without writing to them. Asks for administrator rights.",
+      "category": "System & Files",
+      "type": "download",
+      "url": "https://www.cgsecurity.org/testdisk-7.2.win64.zip",
+      "version": "7.2",
+      "sha256": "e97e203ce77b6b1a3a37d01beccf069dc6c4632b579ffbb82ae739cdda229f38",
+      "launch": { "kind": "exe", "path": "**/qphotorec_win.exe", "console": true, "workdir": "data" },
+      "homepage": "https://www.cgsecurity.org/wiki/PhotoRec",
+      "license": "GPL-2.0",
+      "tags": ["recovery", "disk", "photos", "offline", "power-kit"],
+      "offlineNote": "Works offline. Save recovered files to a different drive than the one you are recovering.",
+      "platforms": {
+        "win32": {},
+        "darwin": {
+          "url": "https://www.cgsecurity.org/testdisk-7.2.mac_intel_x86_64.tar.bz2",
+          "sha256": "05cfe47e4d0c5667ba218af83b81aa18ad1e4cbbedfcab334e6f770d53d59386",
+          "launch": { "kind": "exe", "path": "**/photorec", "console": true, "workdir": "data" },
+          "offlineNote": "Works offline; on Apple Silicon it needs Rosetta. Save recovered files to a different drive than the one you are recovering."
+        }
+      }
+    },
+    {
+      "id": "testdisk",
+      "name": "TestDisk (repair partitions)",
+      "description": "Brings back lost partitions and repairs boot sectors so a drive that will not open can be read again. Can change the disk: read its guide first.",
+      "category": "System & Files",
+      "type": "download",
+      "url": "https://www.cgsecurity.org/testdisk-7.2.win64.zip",
+      "version": "7.2",
+      "sha256": "e97e203ce77b6b1a3a37d01beccf069dc6c4632b579ffbb82ae739cdda229f38",
+      "launch": { "kind": "exe", "path": "**/testdisk_win.exe", "console": true, "workdir": "data" },
+      "homepage": "https://www.cgsecurity.org/wiki/TestDisk",
+      "license": "GPL-2.0",
+      "tags": ["recovery", "disk", "partition", "offline", "power-kit"],
+      "offlineNote": "Works offline. Copy what you can off a failing drive (PhotoRec) before repairing it.",
+      "platforms": {
+        "win32": {},
+        "darwin": {
+          "url": "https://www.cgsecurity.org/testdisk-7.2.mac_intel_x86_64.tar.bz2",
+          "sha256": "05cfe47e4d0c5667ba218af83b81aa18ad1e4cbbedfcab334e6f770d53d59386",
+          "launch": { "kind": "exe", "path": "**/testdisk", "console": true, "workdir": "data" },
+          "offlineNote": "Works offline; on Apple Silicon it needs Rosetta. Copy what you can off a failing drive before repairing it."
+        }
+      }
     }
   ]
 }

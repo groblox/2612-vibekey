@@ -150,7 +150,7 @@ function versionRow(a) {
   } else if (a.manifest.type === 'local-app') {
     row.append(el('span', { class: 'badge local', text: 'Local app' }));
   } else {
-    row.append(el('span', { class: 'muted' }, latest ? `Latest ${latest}` : a.manifest.repo ?? ''));
+    row.append(el('span', { class: 'muted' }, latest ? `Latest ${latest}` : a.manifest.repo ?? (a.manifest.version ? `Version ${a.manifest.version}` : '')));
     if (a.update && a.update.resolved === false) row.append(el('span', { class: 'badge', title: a.update.error ?? '', text: 'Unresolved' }));
   }
   return row;

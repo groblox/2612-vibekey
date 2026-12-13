@@ -3,7 +3,7 @@ import path from 'node:path';
 import { writeJsonAtomic } from './config.js';
 import { validateManifest, type PackageManifest } from './manifest.js';
 
-export type InstallMethod = 'release' | 'zipball' | 'git' | 'copy' | 'reference' | 'url' | 'installer';
+export type InstallMethod = 'release' | 'zipball' | 'git' | 'copy' | 'reference' | 'url' | 'installer' | 'download';
 
 export interface InstalledInfo {
   id: string;

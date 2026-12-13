@@ -84,6 +84,7 @@ describe('starter catalog asset patterns vs. real release asset names (snapshot 
     esptool: ['esptool-v5.7.0-macos-amd64.tar.gz', 'esptool-v5.7.0-macos-arm64.tar.gz', 'esptool-v5.7.0-windows-amd64.zip'],
     'meshcore-open': ['meshcore-open-99.0.5+31-macos.zip', 'meshcore-open-99.0.5+31-web.zip', 'meshcore-open-99.0.5+31-windows-x64.zip'],
     'meshtastic-web': ['build.tar'],
+    calibre: ['calibre-64bit-9.20.0.msi', 'calibre-arm64-9.20.0.msi', 'calibre-9.20.0.dmg', 'calibre-portable-installer-9.20.0.exe', 'calibre-9.20.0-x86_64.txz', 'calibre-9.20.0-arm64.txz', 'calibre-9.20.0.tar.xz'],
   };
 
   for (const base of entries) {

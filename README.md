@@ -4,7 +4,7 @@ A LiberKey-inspired **portable launcher and GitHub auto-updating package hub** f
 
 - **100% portable.** Everything lives in one folder (`Apps/`, `Data/`, `Catalog/`, `config.json`). Paths are relative and VibeKey writes nothing to the Windows Registry or system folders. Copy the folder to a USB stick or external SSD and it keeps working.
 - **Windows and macOS.** One drive serves both: each OS downloads its own builds into its own folder and shares your catalog, settings and `Data/`.
-- **Auto-updating from GitHub.** Releases (`.zip`, `.tar.gz`, `.dmg` or a single executable) and repositories (`git pull --ff-only` or archive replace) with SHA-256 verification, atomic swap and one-step rollback.
+- **Auto-updating from GitHub.** Releases (`.zip`, `.tar.gz`, `.dmg`, `.msi` on Windows, or a single executable) and repositories (`git pull --ff-only` or archive replace) with SHA-256 verification, atomic swap and one-step rollback.
 - **Compact launcher UI.** Dark-first, categories, instant `/` search, favorites, Installed / Discover / Updates views, one-click Launch / Install / Update / Open Folder / Rollback / Uninstall, and a **+ Add from GitHub** wizard.
 - **Full CLI** (`vibekey`) for headless and scripted use.
 - **Minimal dependencies.** Node.js + TypeScript, one runtime dependency (`yauzl`, for safe zip reading), zero-build vanilla-JS UI.
@@ -50,11 +50,15 @@ Install these **while you still have internet and power** — on each OS you pla
 
 | Need | Tools |
 |---|---|
+| Offline maps and reference | Kiwix |
+| Books and manuals | calibre |
 | Search a pile of PDFs | dnGrep (Windows) · ripgrep-all (macOS) |
+| Damaged or formatted drives | PhotoRec, TestDisk |
 | Local AI | Unsloth Studio |
 | Network | Trippy, gping, Angry IP Scanner |
 | Microcontrollers | Arduino IDE, esptool |
 | Off-grid radio | Meshtastic Web, MeshCore Open, MeshCore CLI |
+| Your own tools | Jardin, Thermal Printer (Windows) |
 
 Some need one more step before they work offline:
 
@@ -64,6 +68,18 @@ Some need one more step before they work offline:
 - **MeshCore CLI** (and GPStitch) need [`uv`](https://docs.astral.sh/uv/); launch once so it can fetch Python packages.
 - **Angry IP Scanner** on Windows needs Java.
 - **Meshtastic Web** needs Chrome or Edge for USB and Bluetooth.
+- **Kiwix** needs maps or books downloaded first. See below.
+- **Jardin** and **Thermal Printer** need [Node.js](https://nodejs.org/) 22.18 or newer on the computer.
+
+### Offline maps
+
+Download `.zim` files into `Data/kiwix/`, then press **Launch**: Kiwix serves everything in that folder at `http://127.0.0.1:8791` in your browser. Country maps are the `maps_en_*` files at [download.kiwix.org/zim/maps](https://download.kiwix.org/zim/maps/); Wikipedia, medical and repair references are at [library.kiwix.org](https://library.kiwix.org/). After adding files, close the server window and launch again.
+
+VibeKey uses Kiwix's server rather than its desktop reader because the reader cannot display the current map files.
+
+### Recovering a damaged drive
+
+Use **PhotoRec** first to copy files off; it only reads the damaged drive. Save them to a **different** drive. **TestDisk** repairs partitions and boot sectors, which writes to the disk, so run it after you have what you can. Both ask for administrator rights on Windows; on a Mac they offer `sudo`, and Apple Silicon needs Rosetta. A drive that clicks or drops out is failing physically: stop and get it imaged or professionally recovered.
 
 ### Unsloth, contained
 
@@ -92,7 +108,8 @@ VibeKey/                 <- VIBEKEY_ROOT (auto-detected; override with --root or
 ├─ VibeKey.command       launcher (macOS)
 ├─ config.json           port, pinned apps, catalog toggles  (created on first run)
 ├─ Catalog/
-│  ├─ starter.json            23 verified open-source projects
+│  ├─ starter.json            27 verified open-source projects
+│  ├─ mine.json               your own tools
 │  ├─ examples-ben-vibe.json  templates for local vibe-coded projects (off by default)
 │  └─ user/                   manifests saved from "Add from GitHub"
 ├─ Apps/<id>/            installed apps          (.vibekey.json records version + provenance)
@@ -128,7 +145,7 @@ Global: `--root <dir>`. Exit codes: `0` ok, `1` failure (including unresolved en
 
 ## Package manifests
 
-Four portable package types (validated by `src/core/manifest.ts`; see `Catalog/*.json` for real examples):
+Five portable package types (validated by `src/core/manifest.ts`; see `Catalog/*.json` for real examples):
 
 ```jsonc
 // github-release: latest release -> matching asset -> Apps/<id>/
@@ -137,6 +154,10 @@ Four portable package types (validated by `src/core/manifest.ts`; see `Catalog/*
   "asset": { "pattern": "ripgrep-*-x86_64-pc-windows-msvc.zip" },   // glob; must match exactly ONE asset
   "launch": { "kind": "exe", "path": "**/rg.exe", "args": ["--version"], "console": true } }
 
+// download: a build published outside GitHub. Version and checksum are pinned; edit them to move to a new one.
+{ "id": "tool", "type": "download", "url": "https://example.org/tool-1.2.zip", "version": "1.2", "sha256": "…",
+  "launch": { "kind": "exe", "path": "**/tool.exe", "args": ["*.dat"], "workdir": "data" } }    // start in Data/<id>, one argument per matching file
+
 // github-repo: vibe-coded web / Node / Python repo, tracked by release tag or branch
 { "id": "site", "type": "github-repo", "repo": "me/site", "track": "branch", "method": "auto",   // auto = git if available, else zipball
   "setup": [{ "command": "npm", "args": ["install"] }],
@@ -144,7 +165,7 @@ Four portable package types (validated by `src/core/manifest.ts`; see `Catalog/*
 
 // github-installer: run a vendor's install script contained, into Data/<id>/home (see "Unsloth, contained")
 { "id": "tool", "type": "github-installer", "repo": "me/tool", "script": "install.ps1",      // .ps1 or .sh, fetched at the latest release tag
-  "env": { "TOOL_HOME": "{home}" },                                                          // {home} {data} {root}
+  "env": { "TOOL_HOME": "{home}" },                                                          // {home} {app} {data} {root}
   "runtime": ["venv"],                                                                        // deleted on uninstall; the rest of home is kept
   "launch": { "kind": "exe", "path": "venv/Scripts/python.exe", "openUrl": "http://127.0.0.1:8000" } }  // relative to home
 
@@ -152,6 +173,8 @@ Four portable package types (validated by `src/core/manifest.ts`; see `Catalog/*
 { "id": "woodland-rts", "type": "local-app", "mode": "copy", "source": { "path": "../2611-woodland-rts/dist" },
   "launch": { "kind": "static", "path": "index.html" } }
 ```
+
+Any package may set `env` for its setup steps and launch. `{app}`, `{data}` and `{root}` are filled in there and in launch arguments. Variables that decide where a tool finds programs or its profile (`PATH`, `HOME`, `APPDATA`, …) cannot be set.
 
 Add `platforms` to support more than one OS. Each entry overrides the fields above it (`repo`, `asset`, `launch`, `persist`, `setup`, …), and only the listed platforms are offered. Without it, the manifest is used everywhere.
 

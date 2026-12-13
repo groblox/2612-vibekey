@@ -153,6 +153,7 @@ export class GithubClient {
   }
 
   private async errorFor(res: Response, url: string): Promise<GithubError> {
+    if (new URL(url).origin !== new URL(this.apiBase).origin) return new GithubError(`Download failed (HTTP ${res.status}) for ${url}`, res.status);
     let detail = '';
     try {
       const j = (await res.json()) as { message?: string };

@@ -1,6 +1,7 @@
 // `npm run test:install [-- id…]` — REAL installs of the starter catalog for this OS (downloads ~1 GB),
 // into a throwaway root. Checks each launch target exists and that command-line tools actually run.
-// Vendor-installer packages (Unsloth, ~7 GB) are only installed when named.
+// Vendor-installer packages (Unsloth, ~7 GB) and the personal projects in Catalog/mine.json (one repository is
+// private) are only installed when named.
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,7 +12,10 @@ import { serveIsolated } from '../dist/core/staticserve.js';
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vibekey-smoke-'));
 const engine = new Engine({ root });
 const only = process.argv.slice(2);
-const apps = engine.listApps().filter((a) => (only.length ? only.includes(a.manifest.id) : a.manifest.type !== 'github-installer'));
+const mine = new Set(JSON.parse(fs.readFileSync(path.join(engine.paths.catalog, 'mine.json'), 'utf8')).entries.map((e) => e.id));
+const apps = engine.listApps().filter((a) => (only.length ? only.includes(a.manifest.id) : a.manifest.type !== 'github-installer' && !mine.has(a.manifest.id)));
+/** Tools started in their data folder: the console program beside them that only reports its version. */
+const PROBES = { kiwix: ['kiwix-serve', '--version'], photorec: ['photorec', '/version'], testdisk: ['testdisk', '/version'] };
 const failures = [];
 
 /** The program inside a macOS bundle must have survived extraction with its executable bit. */
@@ -64,6 +68,13 @@ async function verify(m) {
     return 'served';
   }
   if (target.endsWith('.app')) return checkBundle(target);
+  if (PROBES[m.id]) {
+    const [name, flag] = PROBES[m.id];
+    const program = path.join(path.dirname(target), process.platform === 'win32' ? `${name}${name === 'kiwix-serve' ? '' : '_win'}.exe` : name);
+    // TestDisk asks for administrator rights on Windows; reporting a version needs none.
+    const out = execFileSync(program, [flag], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, __COMPAT_LAYER: 'RunAsInvoker' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    return `runs: ${out.trim().split('\n')[0].slice(0, 70)}`;
+  }
   if (l.console) {
     const out = execFileSync(target, l.args ?? ['--help'], { encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'] });
     return `runs: ${out.trim().split('\n')[0].slice(0, 70)}`;

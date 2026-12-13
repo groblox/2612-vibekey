@@ -20,12 +20,12 @@ const TARGETS = [['win32', 'x64'], ['darwin', 'arm64'], ['darwin', 'x64']] as co
 const here = entries.filter((m) => forPlatform(m));
 
 describe('starter catalog vs. live GitHub API', () => {
-  it('has 23 entries', () => {
-    expect(entries).toHaveLength(23);
+  it('has 27 entries', () => {
+    expect(entries).toHaveLength(27);
   });
 
   const checkRepo = async (m: PackageManifest, license: boolean) => {
-    if (m.type === 'local-app') return null;
+    if (m.type === 'local-app' || m.type === 'download') return null;
     const repo = await gh.getRepo(m.repo);
     expect(repo.full_name.toLowerCase()).toBe(m.repo.toLowerCase());
     expect(repo.archived, 'repo is archived').toBe(false);
@@ -41,6 +41,14 @@ describe('starter catalog vs. live GitHub API', () => {
     for (const [platform, arch] of TARGETS) {
       const m = forPlatform(base, platform, arch);
       if (!m || m.type === 'local-app') continue;
+      if (m.type === 'download') {
+        it(`${m.id} on ${platform}-${arch}: the pinned download is still there`, async () => {
+          const res = await fetch(m.url, { method: 'HEAD', redirect: 'follow' });
+          expect(res.status, m.url).toBe(200);
+          expect(Number(res.headers.get('content-length'))).toBeGreaterThan(100_000);
+        });
+        continue;
+      }
       it(`${m.id} on ${platform}-${arch}: ${m.repo} is active and its release/asset resolves`, async () => {
         // A platform can come from another repo (FFmpeg); the listed license describes the program, not that repo.
         const release = await checkRepo(m, m.repo === (base as { repo?: string }).repo);
@@ -63,6 +71,8 @@ describe('starter catalog vs. live GitHub API', () => {
 
   it('`vibekey check-updates --catalog` resolves every entry offered here (exit code 0)', async () => {
     const root = tmpDir();
+    // Only the public catalog: one of the personal projects is a private repository.
+    fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ version: 1, catalogs: { mine: false } }));
     const out: string[] = [];
     const code = await runCli(['--root', root, 'check-updates', '--catalog', '--json'], { out: (l) => out.push(l), err: () => undefined });
     const { results } = JSON.parse(out.join('\n')) as { results: { id: string; resolved: boolean; latest?: string; assetName?: string; error?: string }[] };

@@ -90,17 +90,25 @@ describe('PackageManifest validation', () => {
 describe('shipped catalogs', () => {
   const load = (name: string) => JSON.parse(fs.readFileSync(path.join(programDir(), 'Catalog', name), 'utf8')) as { entries: unknown[] };
 
-  it('starter catalog: 23 valid, unique, GitHub-backed entries across every category', () => {
+  it('starter catalog: 27 valid, unique entries across every category', () => {
     const { entries } = load('starter.json');
-    expect(entries).toHaveLength(23);
+    expect(entries).toHaveLength(27);
     const parsed = entries.map(assertManifest);
-    expect(new Set(parsed.map((m) => m.id)).size).toBe(23);
+    expect(new Set(parsed.map((m) => m.id)).size).toBe(27);
     expect(new Set(parsed.map((m) => m.category))).toEqual(new Set(CATEGORIES));
     for (const m of parsed) {
       expect(m.type).not.toBe('local-app');
-      expect(['github-release', 'github-repo', 'github-installer'].includes(m.type)).toBe(true);
+      expect(['github-release', 'github-repo', 'github-installer', 'download'].includes(m.type)).toBe(true);
       expect(m.license, `${m.id} license`).toBeTruthy();
     }
+  });
+
+  it('my-tools catalog: the personal projects, kept apart from the public ones', () => {
+    const parsed = load('mine.json').entries.map(assertManifest);
+    expect(parsed.map((m) => m.id).sort()).toEqual(['jardin', 'thermal-printer-mcp']);
+    expect(parsed.every((m) => m.type === 'github-repo' && m.repo.startsWith('groblox/'))).toBe(true);
+    const starter = new Set(load('starter.json').entries.map((e) => (e as { id: string }).id));
+    expect(parsed.filter((m) => starter.has(m.id))).toEqual([]);
   });
 
   it('examples catalog: wraps Ben’s local vibe-coded projects as local-app entries', () => {
