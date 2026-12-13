@@ -57,6 +57,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | sherpa-onnx to run it | Small prebuilt programs for all three systems. whisper.cpp publishes none for the Mac |
 | Models in `Data/`, not `Apps/` | Updates and rollbacks of the program would otherwise copy or lose 670 MB |
 | Convert files drives five known tools | No single program covers pictures, video, documents and e-books well. Each is downloaded only when a conversion needs it, so VibeKey itself does not grow |
+| Macs convert pictures with the system's `sips` | ImageMagick's "portable" Mac build looks for `libomp` in Homebrew's folder and does not start without it. CI found this |
 | LibreOffice from its download archive, pinned | The normal address loses a version as soon as the next one is out |
 | No UI build step, one runtime dependency | Keeps the folder small and easy to repair offline |
 
@@ -75,7 +76,7 @@ Apple's model was not tested here: it needs a Mac.
 
 ## What has been verified
 
-**Automated:** 357 tests pass with 3 skipped on the development PC; CI runs them on three systems. The live test (89 checks) passed. CI installed every public tool on Apple Silicon, Intel Mac and Windows runners on the last pull request.
+**Automated:** 356 tests pass with 3 skipped on the development PC; CI runs them on three systems. The live test (89 checks) passed. CI installed every public tool on Apple Silicon, Intel Mac and Windows runners on the last pull request.
 
 **By hand, on one Windows 11 PC:**
 

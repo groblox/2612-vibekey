@@ -76,7 +76,7 @@ describe('which conversions are offered', () => {
     expect(to('')).toEqual([]);
     const bare = new Converter(makeEngine(makeRoot([]), mock, { platform: 'win32' }));
     expect(bare.targets('jpg')).toEqual([]);
-    // An Intel Mac has no ImageMagick build; the system's own tool covers the usual pictures.
+    // ImageMagick's Mac build needs libraries from Homebrew; the system's own tool covers the usual pictures.
     const mac = new Converter(makeEngine(makeRoot([]), mock, { platform: 'darwin', arch: 'x64' }));
     expect(mac.targets('heic').map((t) => t.to)).toEqual(['jpg', 'png', 'tiff', 'bmp', 'gif', 'pdf'].sort((a, b) => ['jpg', 'png', 'gif', 'tiff', 'bmp', 'pdf'].indexOf(a) - ['jpg', 'png', 'gif', 'tiff', 'bmp', 'pdf'].indexOf(b)));
     expect(mac.targets('svg')).toEqual([]);
@@ -87,13 +87,12 @@ describe('which conversions are offered', () => {
     for (const x of Object.values(KINDS).flat()) expect(targets[x], x).not.toHaveLength(0);
   });
 
-  it('uses tools that the starter catalog has for Windows and both Macs', () => {
+  it('uses tools that the starter catalog has for Windows and, but for ImageMagick, both Macs', () => {
     const { entries } = JSON.parse(fs.readFileSync(path.join(programDir(), 'Catalog', 'starter.json'), 'utf8')) as { entries: { id: string }[] };
     for (const id of Object.keys(TOOLS)) {
       const m = validateManifest(entries.find((x) => x.id === id)).manifest!;
       expect(forPlatform(m, 'win32', 'x64'), id).toBeTruthy();
-      expect(forPlatform(m, 'darwin', 'arm64'), id).toBeTruthy();
-      if (id !== 'imagemagick') expect(forPlatform(m, 'darwin', 'x64'), id).toBeTruthy();
+      for (const arch of ['arm64', 'x64']) expect(!!forPlatform(m, 'darwin', arch), id).toBe(id !== 'imagemagick');
     }
   });
 });

@@ -123,7 +123,7 @@ Also keep in mind that a laptop and a small battery or power station go much fur
 | bottom | W M | System monitor |
 | yt-dlp | W M | Video and audio downloader |
 | FFmpeg | W M | Audio and video conversion |
-| ImageMagick | W, M (Apple processors) | Picture conversion and editing |
+| ImageMagick | W | Picture conversion and editing |
 | Pandoc | W M | Document conversion |
 | LibreOffice | W M | Office suite |
 | mpv | W M | Media player |
@@ -188,7 +188,7 @@ Open **Convert files** on the left, choose or drop in files, and pick what each 
 - Video that only needs another container (MKV to MP4, say) is copied without loss, which takes seconds. Otherwise it is encoded again.
 - PDF to Word or text is a best guess: a PDF does not store paragraphs or tables. Scanned pages have no text to convert.
 - A spreadsheet with several sheets, or a PDF turned into pictures, gives a folder of files.
-- Intel Macs have no ImageMagick build. The system's own converter is used instead, for the usual formats.
+- On a Mac, pictures go through the system's own converter. Nothing is downloaded, and they can become JPG, PNG, GIF, TIFF, BMP or PDF. ImageMagick's Mac build is not used because it only runs where Homebrew is installed.
 - On the command line: `vibekey convert photo.heic --to jpg`. The result goes beside the file, or into `--out <folder>`.
 
 ### Recovering a damaged drive (PhotoRec, TestDisk)

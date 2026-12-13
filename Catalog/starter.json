@@ -647,11 +647,7 @@
       "license": "ImageMagick",
       "tags": ["images", "photos", "convert", "heic", "raw", "cli"],
       "platforms": {
-        "win32": {},
-        "darwin-arm64": {
-          "asset": { "pattern": "ImageMagick-*-portable-Q16-macos-arm64.tar.xz" },
-          "launch": { "kind": "exe", "path": "**/bin/magick", "args": ["-version"], "console": true }
-        }
+        "win32": {}
       }
     },
     {

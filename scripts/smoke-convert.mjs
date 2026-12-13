@@ -1,10 +1,12 @@
 // Real conversions with the real tools: samples are made here, converted to every format offered for them, and
 // each result is recognised by its first bytes. Run by `npm run test:install` once the tools are installed, or
 // alone against a folder that has them: `node scripts/smoke-convert.mjs <root> [extension…]`.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { crc32, deflateSync } from 'node:zlib';
 import { Converter, extensionOf } from '../dist/core/convert.js';
 import { Engine } from '../dist/core/engine.js';
 
@@ -40,6 +42,7 @@ export async function smokeConvert(engine, only = []) {
     // The wide character and the space are part of the test: names come from people.
     const first = {
       svg: file('drawing é 1.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48"><rect width="40" height="48" fill="#c33"/></svg>'),
+      png: file('photo ü 2.png', picture()),
       md: file('notes ü.md', '# Garden plan\n\nTomatoes and **beans**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n'),
       csv: file('list.csv', 'name,count\nbeans,12\nkürbis,3\n'),
       srt: file('talk.srt', '1\n00:00:00,000 --> 00:00:01,000\nHello\n'),
@@ -49,10 +52,19 @@ export async function smokeConvert(engine, only = []) {
     const derive = async (ext, from, as = ext) => {
       if (!samples[from]) return;
       const r = c.targets(extensionOf(samples[from])).find((t) => t.to === as);
-      if (r && !r.needs.length) samples[ext] = (await convert(samples[from], as))[0];
+      if (!r || r.needs.length) return;
+      await convert(samples[from], as).then(
+        (made) => (samples[ext] = made[0]),
+        (e) => failures.push(`${extensionOf(samples[from])} to ${as}: ${e.message}`),
+      );
     };
-    for (const [ext, from] of [['png', 'svg'], ['gif', 'png'], ['docx', 'md'], ['pdf', 'docx'], ['epub', 'md'], ['xlsx', 'csv'], ['html', 'md'], ['mp3', 'wav']]) await derive(ext, from);
+    for (const [ext, from] of [['gif', 'png'], ['docx', 'md'], ['pdf', 'docx'], ['epub', 'md'], ['xlsx', 'csv'], ['html', 'md'], ['mp3', 'wav']]) await derive(ext, from);
     samples.mp4 = await film(engine, dir);
+    if (process.platform === 'darwin') {
+      // What an iPhone takes; only a Mac can make one here.
+      samples.heic = path.join(dir, 'IMG 1.heic');
+      execFileSync('/usr/bin/sips', ['-s', 'format', 'heic', first.png, '--out', samples.heic], { stdio: 'ignore' });
+    }
     samples.zip = samples.docx; // any zip will do
     if (samples.docx) samples.odp = await deck(dir, file);
     for (const [ext, source] of Object.entries(samples)) {
@@ -78,6 +90,21 @@ export async function smokeConvert(engine, only = []) {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
   return { n, failures };
+}
+
+/** A 320 by 240 gradient. */
+function picture() {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const size = Buffer.from([0, 0, 1, 64, 0, 0, 0, 240, 8, 2, 0, 0, 0]);
+  const rows = Buffer.from(Array.from({ length: 240 }, (_, y) => [0, ...Array.from({ length: 320 }, (_, x) => [x % 256, y, 128]).flat()]).flat());
+  return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', size), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }
 
 /** One second of a 440 Hz tone. */
