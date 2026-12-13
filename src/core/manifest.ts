@@ -7,13 +7,16 @@ export const CATEGORIES = [
   'Productivity',
   'System & Files',
   'Creative & Retro',
+  'Network',
+  'Radio & Hardware',
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 
 export type LaunchSpec =
   | { kind: 'exe'; path: string; args?: string[]; console?: boolean }
-  | { kind: 'command'; command: string; args?: string[]; openUrl?: string }
-  | { kind: 'static'; path: string }
+  | { kind: 'command'; command: string; args?: string[]; openUrl?: string; console?: boolean }
+  /** `isolated` serves the app on its own localhost port, so it keeps browser storage and USB/Bluetooth access. */
+  | { kind: 'static'; path: string; isolated?: boolean }
   | { kind: 'url'; url: string };
 
 interface BaseManifest {
@@ -27,7 +30,17 @@ interface BaseManifest {
   /** Relative paths inside the app folder that must survive updates (copied old -> new). */
   persist?: string[];
   launch?: LaunchSpec;
+  /**
+   * Per-OS overrides of the fields above. When present it is authoritative: the package is only offered
+   * on the platforms listed (an empty object means "the fields above work here as they are").
+   */
+  platforms?: Partial<Record<PlatformKey, PlatformVariant>>;
 }
+
+export const PLATFORM_KEYS = ['win32', 'darwin', 'darwin-arm64', 'darwin-x64'] as const;
+export type PlatformKey = (typeof PLATFORM_KEYS)[number];
+const VARIANT_FIELDS = ['repo', 'asset', 'launch', 'persist', 'setup', 'sha256', 'stripTopLevel', 'gunzip'] as const;
+export type PlatformVariant = Partial<Record<(typeof VARIANT_FIELDS)[number], unknown>>;
 
 export interface GithubReleaseManifest extends BaseManifest {
   type: 'github-release';
@@ -36,6 +49,8 @@ export interface GithubReleaseManifest extends BaseManifest {
   prerelease?: boolean;
   sha256?: string;
   stripTopLevel?: boolean;
+  /** Decompress `*.gz` files after unpacking (web bundles built to be served pre-compressed). */
+  gunzip?: boolean;
 }
 
 export interface SetupStep {
@@ -140,11 +155,13 @@ function validateLaunch(v: unknown, errors: string[]): LaunchSpec | undefined {
         if (typeof v.openUrl !== 'string' || !isLocalhostUrl(v.openUrl)) errors.push('launch.openUrl: must be a localhost http(s) URL');
         else openUrl = v.openUrl;
       }
-      return { kind: 'command', command: v.command, ...(args ? { args } : {}), ...(openUrl ? { openUrl } : {}) };
+      if (v.console !== undefined && typeof v.console !== 'boolean') errors.push('launch.console: must be boolean');
+      return { kind: 'command', command: v.command, ...(args ? { args } : {}), ...(openUrl ? { openUrl } : {}), ...(v.console === true ? { console: true } : {}) };
     }
     case 'static': {
       const p = relCheck(v.path, 'launch.path');
-      return p ? { kind: 'static', path: p } : undefined;
+      if (v.isolated !== undefined && typeof v.isolated !== 'boolean') errors.push('launch.isolated: must be boolean');
+      return p ? { kind: 'static', path: p, ...(v.isolated === true ? { isolated: true } : {}) } : undefined;
     }
     case 'url': {
       if (!isHttpUrl(v.url)) {
@@ -157,6 +174,42 @@ function validateLaunch(v: unknown, errors: string[]): LaunchSpec | undefined {
       errors.push('launch.kind: must be one of exe | command | static | url');
       return undefined;
   }
+}
+
+function validatePlatforms(input: Record<string, unknown>, errors: string[]): PackageManifest['platforms'] {
+  const raw = input.platforms;
+  if (raw === undefined) return undefined;
+  if (!isObj(raw) || Object.keys(raw).length === 0) {
+    errors.push('platforms: must be a non-empty object');
+    return undefined;
+  }
+  const { platforms: _platforms, ...base } = input;
+  for (const [key, variant] of Object.entries(raw)) {
+    if (!(PLATFORM_KEYS as readonly string[]).includes(key)) errors.push(`platforms.${key}: unknown platform (use ${PLATFORM_KEYS.join(' | ')})`);
+    else if (!isObj(variant)) errors.push(`platforms.${key}: must be an object`);
+    else {
+      const extra = Object.keys(variant).filter((k) => !(VARIANT_FIELDS as readonly string[]).includes(k));
+      if (extra.length) errors.push(`platforms.${key}: cannot override ${extra.join(', ')}`);
+      // Each variant must be a valid manifest in its own right once merged.
+      for (const e of validateManifest({ ...base, ...variant }).errors) errors.push(`platforms.${key}: ${e}`);
+    }
+  }
+  return raw as PackageManifest['platforms'];
+}
+
+/**
+ * The manifest as it applies to one OS / CPU, or null when the package is not available there.
+ * macOS looks up `darwin-<arch>` then `darwin`; every other OS uses `win32` (the base definition).
+ */
+export function forPlatform(m: PackageManifest, platform: string = process.platform, arch: string = process.arch): PackageManifest | null {
+  if (!m.platforms) return m;
+  const os = platform === 'darwin' ? 'darwin' : 'win32';
+  const variant = (m.platforms as Record<string, PlatformVariant | undefined>)[`${os}-${arch}`] ?? m.platforms[os];
+  if (!variant) return null;
+  // Merge, then re-validate so overridden paths are normalized the same way as the base ones.
+  const { platforms, ...base } = m;
+  const merged = validateManifest({ ...base, ...variant }).manifest;
+  return merged ? { ...merged, platforms } : null;
 }
 
 /** Validate untrusted JSON into a typed PackageManifest. Never throws. */
@@ -189,6 +242,7 @@ export function validateManifest(input: unknown): ValidationResult {
     })
     .filter(Boolean);
   const launch = validateLaunch(input.launch, errors);
+  const platforms = validatePlatforms(input, errors);
 
   const base = {
     id: id as string,
@@ -200,6 +254,7 @@ export function validateManifest(input: unknown): ValidationResult {
     ...(tags ? { tags } : {}),
     ...(persist?.length ? { persist } : {}),
     ...(launch ? { launch } : {}),
+    ...(platforms ? { platforms } : {}),
   };
 
   let manifest: PackageManifest | undefined;
@@ -226,6 +281,7 @@ export function validateManifest(input: unknown): ValidationResult {
       if (input.sha256 !== undefined && (typeof input.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(input.sha256))) errors.push('sha256: must be 64 hex chars');
       if (input.prerelease !== undefined && typeof input.prerelease !== 'boolean') errors.push('prerelease: must be boolean');
       if (input.stripTopLevel !== undefined && typeof input.stripTopLevel !== 'boolean') errors.push('stripTopLevel: must be boolean');
+      if (input.gunzip !== undefined && typeof input.gunzip !== 'boolean') errors.push('gunzip: must be boolean');
       if (!launch) errors.push('launch: required for github-release packages');
       if (spec) {
         manifest = {
@@ -236,6 +292,7 @@ export function validateManifest(input: unknown): ValidationResult {
           ...(input.prerelease === true ? { prerelease: true } : {}),
           ...(typeof input.sha256 === 'string' ? { sha256: input.sha256.toLowerCase() } : {}),
           ...(typeof input.stripTopLevel === 'boolean' ? { stripTopLevel: input.stripTopLevel } : {}),
+          ...(input.gunzip === true ? { gunzip: true } : {}),
         };
       }
       break;

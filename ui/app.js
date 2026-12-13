@@ -456,7 +456,7 @@ async function openHealth() {
     el('p', { class: h.portable ? '' : 'error', text: h.portable ? 'Everything VibeKey needs lives inside one folder. Copy or move it to another drive and it keeps working.' : 'Some entries point outside the root and will not travel with it.' }),
     broken.length ? el('h3', { text: `Broken apps (${broken.length})` }) : null,
     broken.length
-      ? el('ul', { class: 'checks', id: 'health-broken' }, broken.map((a) => el('li', {}, el('span', { class: 'mark bad', text: '!' }), el('div', {}, a.name === a.id ? a.id : `${a.name} (Apps/${a.id})`, ...a.problems.map((p) => el('small', { text: p.message }))))))
+      ? el('ul', { class: 'checks', id: 'health-broken' }, broken.map((a) => el('li', {}, el('span', { class: 'mark bad', text: '!' }), el('div', {}, a.name === a.id ? a.id : `${a.name} (${h.appsDir}/${a.id})`, ...a.problems.map((p) => el('small', { text: p.message }))))))
       : null,
     el(
       'dl',

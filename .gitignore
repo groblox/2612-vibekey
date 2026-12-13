@@ -8,6 +8,8 @@ Thumbs.db
 
 # VibeKey runtime state — never committed (portable user data lives here)
 /Apps/
+/Apps-mac/
+/Apps-mac-intel/
 /Data/
 /config.json
 /Catalog/user/

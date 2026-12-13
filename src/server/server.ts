@@ -7,7 +7,8 @@ import type { Engine, OperationResult, Progress } from '../core/engine.js';
 import { inspectGithub } from '../core/inspect.js';
 import { launchApp, openFolder, type LaunchContext } from '../core/launch.js';
 import { CATEGORIES } from '../core/manifest.js';
-import { isInside, programDir } from '../core/paths.js';
+import { programDir } from '../core/paths.js';
+import { HttpError, serveIsolated, serveStatic, type IsolatedApp } from '../core/staticserve.js';
 
 export interface Job {
   id: string;
@@ -34,34 +35,6 @@ export interface RunningServer {
   port: number;
   host: string;
   close(): Promise<void>;
-}
-
-const MIME: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.txt': 'text/plain; charset=utf-8',
-  '.wasm': 'application/wasm',
-  '.woff2': 'font/woff2',
-  '.map': 'application/json',
-};
-
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
 }
 
 function send(res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -94,6 +67,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const uiDir = opts.uiDir ?? path.join(programDir(), 'ui');
   const jobs = new Map<string, Job>();
   let boundPort = 0;
+  const isolated = new Map<string, Promise<IsolatedApp>>();
+  const isolatedUrl = async (id: string, appRoot: string): Promise<string> => {
+    const key = `${id}\n${appRoot}`;
+    let app = isolated.get(key);
+    if (!app) {
+      app = serveIsolated(id, appRoot);
+      isolated.set(key, app);
+      app.catch(() => isolated.delete(key));
+    }
+    return (await app).url;
+  };
 
   const allowedHosts = (): Set<string> => new Set([`127.0.0.1:${boundPort}`, `localhost:${boundPort}`, `[::1]:${boundPort}`]);
   const serverBase = () => `http://${host === 'localhost' ? 'localhost' : '127.0.0.1'}:${boundPort}`;
@@ -200,7 +184,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         return send(res, 200, { results, checkedAt: engine.lastCheckedAt });
       }
       case 'launch': {
-        const plan = await launchApp(engine, needId(), { serverBase: serverBase(), ...opts.launchCtx });
+        const plan = await launchApp(engine, needId(), { serverBase: serverBase(), serveIsolated: isolatedUrl, ...opts.launchCtx });
         return send(res, 200, plan);
       }
       case 'open-folder': {
@@ -227,31 +211,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
     }
     throw new HttpError(404, 'Unknown endpoint');
-  }
-
-  function serveFile(res: http.ServerResponse, file: string, extraHeaders: Record<string, string> = {}): void {
-    const ext = path.extname(file).toLowerCase();
-    const stat = fs.statSync(file);
-    res.writeHead(200, { 'content-type': MIME[ext] ?? 'application/octet-stream', 'content-length': stat.size, 'x-content-type-options': 'nosniff', ...extraHeaders });
-    fs.createReadStream(file).pipe(res);
-  }
-
-  function serveStatic(res: http.ServerResponse, baseDir: string, rel: string, headers: Record<string, string> = {}): void {
-    let relPath = rel.replace(/^\/+/, '');
-    if (relPath === '') relPath = 'index.html';
-    let target: string;
-    try {
-      target = path.resolve(baseDir, relPath);
-    } catch {
-      throw new HttpError(400, 'Bad path');
-    }
-    if (relPath.includes('\0') || !isInside(baseDir, target)) throw new HttpError(403, 'Forbidden');
-    if (fs.existsSync(target) && fs.statSync(target).isDirectory()) target = path.join(target, 'index.html');
-    if (!fs.existsSync(target) || !fs.statSync(target).isFile()) throw new HttpError(404, 'Not found');
-    // Refuse symlink/junction escapes from an app folder.
-    const real = fs.realpathSync(target);
-    if (!isInside(fs.realpathSync(baseDir), real)) throw new HttpError(403, 'Forbidden');
-    serveFile(res, target, headers);
   }
 
   const server = http.createServer((req, res) => {
@@ -298,10 +257,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     url: `http://${shown}:${boundPort}`,
     port: boundPort,
     host,
-    close: () =>
-      new Promise<void>((resolve) => {
+    close: async () => {
+      for (const app of isolated.values()) await app.then((a) => a.close()).catch(() => undefined);
+      await new Promise<void>((resolve) => {
         server.closeAllConnections?.();
         server.close(() => resolve());
-      }),
+      });
+    },
   };
 }

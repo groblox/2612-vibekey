@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { findByGlob, type Engine } from './engine.js';
+import { findByGlob, isAppBundle, type Engine } from './engine.js';
 import { defaultSpawner, prependPath, shellCommand, type Spawner } from './proc.js';
 
 export interface LaunchPlan {
@@ -24,6 +24,8 @@ export interface LaunchContext {
   dryRun?: boolean;
   spawner?: Spawner;
   fetchImpl?: typeof fetch;
+  /** Start (or reuse) a dedicated localhost server for an `isolated` static app; returns its base URL. */
+  serveIsolated?: (id: string, appRoot: string) => Promise<string>;
 }
 
 export function browserCommand(url: string): { file: string; args: string[] } {
@@ -52,6 +54,31 @@ export function openFolder(engine: Engine, id: string, ctx: LaunchContext = {}):
     (ctx.spawner ?? defaultSpawner)(c.file, c.args, {});
   }
   return dir;
+}
+
+const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** macOS: Terminal runs `.command` files, so write one that starts the tool and then stays open. */
+function openInTerminal(spawner: Spawner, cwd: string, argv: string[], env: NodeJS.ProcessEnv): void {
+  const script = path.join(env.VIBEKEY_DATA_DIR!, 'launch.command');
+  const lines = [
+    '#!/bin/sh',
+    '# Rewritten by VibeKey on every launch.',
+    ...['VIBEKEY_ROOT', 'VIBEKEY_APP_DIR', 'VIBEKEY_DATA_DIR'].map((k) => `export ${k}=${shellQuote(env[k]!)}`),
+    `export PATH=${shellQuote(cwd)}:"$PATH"`,
+    `cd ${shellQuote(cwd)} || exit 1`,
+    argv.map(shellQuote).join(' '),
+    'exec "${SHELL:-/bin/zsh}" -i',
+  ];
+  fs.writeFileSync(script, `${lines.join('\n')}\n`);
+  fs.chmodSync(script, 0o755);
+  spawner('open', [script], {});
+}
+
+/** Windows: a new terminal window that stays open after the command finishes. */
+function openInCmd(spawner: Spawner, id: string, cwd: string, commandLine: string, env: NodeJS.ProcessEnv): void {
+  const line = `start "VibeKey: ${id}" /D "${cwd}" cmd.exe /d /k "${commandLine}"`;
+  spawner(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', line], { cwd, env, verbatim: true });
 }
 
 async function waitForUrl(url: string, fetchImpl: typeof fetch, timeoutMs = 30_000): Promise<boolean> {
@@ -88,14 +115,17 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
       const cwd = path.dirname(exe);
       const plan: LaunchPlan = { id, kind: 'exe', description: `${path.basename(exe)} ${args.join(' ')}`.trim(), file: exe, args, cwd, console: launch.console === true, started: false };
       if (ctx.dryRun) return plan;
-      if (process.platform === 'win32' && /\.(bat|cmd)$/i.test(exe)) {
+      if (engine.platform === 'darwin' && isAppBundle(exe)) {
+        spawner('open', ['-n', exe, ...(args.length ? ['--args', ...args] : [])], { cwd, env });
+      } else if (engine.platform === 'darwin' && launch.console) {
+        openInTerminal(spawner, cwd, [exe, ...args], env);
+      } else if (engine.platform === 'win32' && /\.(bat|cmd)$/i.test(exe)) {
         // Batch files need a shell; `start` gives them their own window.
         const cmdline = `start "VibeKey: ${id}" /D "${cwd}" "${exe}" ${args.join(' ')}`.trimEnd();
         spawner(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', cmdline], { cwd, env, verbatim: true });
-      } else if (launch.console && process.platform === 'win32') {
+      } else if (engine.platform === 'win32' && launch.console) {
         // Open a terminal with the app's folder on PATH so the tool is usable straight away.
-        const cmdline = `start "VibeKey: ${id}" /D "${cwd}" cmd.exe /d /k ""${exe}" ${args.join(' ')}"`.trimEnd();
-        spawner(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', cmdline], { cwd, env: prependPath(env, cwd), verbatim: true });
+        openInCmd(spawner, id, cwd, `"${exe}" ${args.join(' ')}`, prependPath(env, cwd));
       } else {
         spawner(exe, args, { cwd, env: prependPath(env, cwd) });
       }
@@ -114,7 +144,10 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
         started: false,
       };
       if (ctx.dryRun) return plan;
-      spawner(sc.file, sc.args, { cwd: appRoot, env, verbatim: sc.verbatim });
+      const argv = [launch.command, ...(launch.args ?? [])];
+      if (launch.console && engine.platform === 'darwin') openInTerminal(spawner, appRoot, argv, env);
+      else if (launch.console && engine.platform === 'win32') openInCmd(spawner, id, appRoot, argv.map((a) => (/[\s&|<>^()]/.test(a) || a === '' ? `"${a}"` : a)).join(' '), env);
+      else spawner(sc.file, sc.args, { cwd: appRoot, env, verbatim: sc.verbatim });
       if (launch.openUrl) {
         const url = launch.openUrl;
         void waitForUrl(url, ctx.fetchImpl ?? fetch).then((ok) => {
@@ -127,7 +160,11 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
       const file = findByGlob(appRoot, launch.path);
       if (!file) throw new Error(`Static entry "${launch.path}" not found in ${appRoot}.`);
       const rel = path.relative(appRoot, file).split(path.sep).map(encodeURIComponent).join('/');
-      const url = ctx.serverBase ?`${ctx.serverBase}/app/${id}/${rel}` : pathToFileURL(file).href;
+      let url = ctx.serverBase ? `${ctx.serverBase}/app/${id}/${rel}` : pathToFileURL(file).href;
+      if (launch.isolated && !ctx.dryRun) {
+        if (!ctx.serveIsolated) throw new Error(`"${id}" needs a local server; start it from the VibeKey UI or \`vibekey launch ${id}\`.`);
+        url = `${await ctx.serveIsolated(id, appRoot)}/${rel === 'index.html' ? '' : rel}`;
+      }
       const plan: LaunchPlan = { id, kind: 'static', description: `open ${rel} in your browser`, file, url, started: false };
       if (ctx.dryRun) return plan;
       openExternal(url, spawner);

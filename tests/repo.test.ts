@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { cleanupTmp, makeEngine, makeRoot, tmpDir } from './helpers/env.js';
+import { APPS, cleanupTmp, makeEngine, makeRoot, tmpDir } from './helpers/env.js';
 import { MockGithub } from './helpers/mockgithub.js';
 import { makeZip } from './helpers/zip.js';
 
@@ -43,17 +43,17 @@ describe('github-repo via release archive (zipball)', () => {
     const r = await engine.install('webapp');
     expect(r.version).toBe('v1');
     expect(r.warnings.join(' ')).toMatch(/Ran setup/);
-    expect(read(root, 'Apps', 'webapp', 'index.html')).toBe('<h1>v1</h1>');
-    expect(read(root, 'Apps', 'webapp', 'built.txt')).toBe('built-ok');
+    expect(read(root, APPS, 'webapp', 'index.html')).toBe('<h1>v1</h1>');
+    expect(read(root, APPS, 'webapp', 'built.txt')).toBe('built-ok');
     expect(engine.getInstalled('webapp')?.method).toBe('zipball');
 
     repo.releases!.unshift({ tag: 'v2', assets: [] });
     repo.zipballs!.v2 = archive('me-webapp-def456', { 'index.html': '<h1>v2</h1>' });
     expect((await engine.checkUpdates())[0]).toMatchObject({ available: true, latest: 'v2' });
     await engine.update('webapp');
-    expect(read(root, 'Apps', 'webapp', 'index.html')).toBe('<h1>v2</h1>');
+    expect(read(root, APPS, 'webapp', 'index.html')).toBe('<h1>v2</h1>');
     await engine.rollback('webapp');
-    expect(read(root, 'Apps', 'webapp', 'index.html')).toBe('<h1>v1</h1>');
+    expect(read(root, APPS, 'webapp', 'index.html')).toBe('<h1>v1</h1>');
   });
 
   it('a failing setup step aborts the install and leaves nothing behind', async () => {
@@ -61,7 +61,7 @@ describe('github-repo via release archive (zipball)', () => {
     const root = makeRoot([repoManifest({ track: 'release', setup: [{ command: 'node', args: ['-e', 'process.exit(3)'] }] })]);
     const engine = makeEngine(root, mock);
     await expect(engine.install('webapp')).rejects.toThrow(/failed/);
-    expect(fs.existsSync(path.join(root, 'Apps', 'webapp'))).toBe(false);
+    expect(fs.existsSync(path.join(root, APPS, 'webapp'))).toBe(false);
   });
 
   it('rejects a hostile repo archive', async () => {
@@ -77,7 +77,7 @@ describe('github-repo via release archive (zipball)', () => {
     const r = await engine.install('webapp');
     expect(r.version).toBe('main@aaaaaaa');
     expect(engine.getInstalled('webapp')?.source?.commit).toBe('a'.repeat(40));
-    expect(read(root, 'Apps', 'webapp', 'index.html')).toBe('c1');
+    expect(read(root, APPS, 'webapp', 'index.html')).toBe('c1');
   });
 });
 
@@ -118,7 +118,7 @@ describe.skipIf(!gitOk)('github-repo via git (fast-forward updates)', () => {
     const engine = makeEngine(root, mock, { gitBase: o.gitBase });
     const r = await engine.install('webapp');
     expect(r.version).toBe(`main@${c1.slice(0, 7)}`);
-    expect(fs.existsSync(path.join(root, 'Apps', 'webapp', '.git'))).toBe(true);
+    expect(fs.existsSync(path.join(root, APPS, 'webapp', '.git'))).toBe(true);
     expect(engine.getInstalled('webapp')).toMatchObject({ method: 'git', source: { commit: c1, branch: 'main' } });
     expect((await engine.checkUpdates())[0]?.available).toBe(false);
 
@@ -126,15 +126,15 @@ describe.skipIf(!gitOk)('github-repo via git (fast-forward updates)', () => {
     expect((await engine.checkUpdates())[0]).toMatchObject({ available: true, latest: `main@${c2.slice(0, 7)}` });
     const u = await engine.update('webapp');
     expect(u).toMatchObject({ action: 'update', version: `main@${c2.slice(0, 7)}` });
-    expect(read(root, 'Apps', 'webapp', 'index.html')).toBe('two');
+    expect(read(root, APPS, 'webapp', 'index.html')).toBe('two');
     expect(engine.hasRollback('webapp')).toBe(true);
 
     const back = await engine.rollback('webapp');
     expect(back.version).toBe(`main@${c1.slice(0, 7)}`);
-    expect(read(root, 'Apps', 'webapp', 'index.html')).toBe('one');
+    expect(read(root, APPS, 'webapp', 'index.html')).toBe('one');
     const fwd = await engine.rollback('webapp');
     expect(fwd.version).toBe(`main@${c2.slice(0, 7)}`);
-    expect(read(root, 'Apps', 'webapp', 'index.html')).toBe('two');
+    expect(read(root, APPS, 'webapp', 'index.html')).toBe('two');
   });
 
   it('refuses a non-fast-forward update and leaves the working tree as it was', async () => {
@@ -143,7 +143,7 @@ describe.skipIf(!gitOk)('github-repo via git (fast-forward updates)', () => {
     const root = makeRoot([repoManifest({ track: 'branch', method: 'git' })]);
     const engine = makeEngine(root, mock, { gitBase: o.gitBase });
     await engine.install('webapp');
-    const app = path.join(root, 'Apps', 'webapp');
+    const app = path.join(root, APPS, 'webapp');
     // The user commits locally; origin moves on independently => diverged history.
     fs.writeFileSync(path.join(app, 'local.txt'), 'mine');
     git(app, 'add', 'local.txt');
@@ -164,7 +164,7 @@ describe.skipIf(!gitOk)('github-repo via git (fast-forward updates)', () => {
     await engine.install('webapp');
     o.commit({ 'index.html': 'two', FAIL: 'x' }, 'breaks setup');
     await expect(engine.update('webapp')).rejects.toThrow(/rolled back to/);
-    const app = path.join(root, 'Apps', 'webapp');
+    const app = path.join(root, APPS, 'webapp');
     expect(git(app, 'rev-parse', 'HEAD')).toBe(c1);
     expect(fs.existsSync(path.join(app, 'FAIL'))).toBe(false);
     expect(engine.getInstalled('webapp')?.version).toBe(`main@${c1.slice(0, 7)}`);

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { GithubClient } from '../src/core/github.js';
-import { guessCategory, inspectGithub, scoreAsset } from '../src/core/inspect.js';
+import { guessCategory, inspectGithub, scoreAsset, scoreMacAsset } from '../src/core/inspect.js';
 import { validateManifest } from '../src/core/manifest.js';
 import { matchAsset } from '../src/core/glob.js';
 import { MockGithub, type MockRepo } from './helpers/mockgithub.js';
@@ -113,5 +113,23 @@ describe('asset scoring and category guessing', () => {
     expect(guessCategory('notes and budget tracker')).toBe('Productivity');
     expect(guessCategory('find files on disk')).toBe('System & Files');
     expect(guessCategory('a regex library')).toBe('AI & Dev');
+  });
+});
+
+describe('macOS downloads', () => {
+  const best = (names: string[], arch: 'arm64' | 'x64') =>
+    names
+      .map((n) => ({ n, s: scoreMacAsset(n, arch) }))
+      .filter((x) => x.s !== null)
+      .sort((a, b) => b.s! - a.s!)[0]?.n;
+
+  it('picks the build for each CPU and never offers ARM to Intel', () => {
+    const names = ['t-macos-arm64.tar.gz', 't-x86_64-apple-darwin.tar.gz', 't-windows-x64.zip', 't-linux.tar.gz', 't-macos-arm64.tar.gz.sha256', 't-macos.pkg'];
+    expect(best(names, 'arm64')).toBe('t-macos-arm64.tar.gz');
+    expect(best(names, 'x64')).toBe('t-x86_64-apple-darwin.tar.gz');
+    expect(best(['t-macos-arm64.zip'], 'x64')).toBeUndefined();
+    expect(scoreMacAsset('jq-macos-arm64', 'arm64')).not.toBeNull();
+    expect(scoreMacAsset('App.dmg', 'x64')).not.toBeNull();
+    expect(scoreMacAsset('app-ios.zip', 'arm64')).toBeNull();
   });
 });

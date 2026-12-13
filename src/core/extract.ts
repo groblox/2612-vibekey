@@ -1,14 +1,19 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { createGunzip } from 'node:zlib';
 import yauzl from 'yauzl';
-import { assertRelativeSafe, resolveInside } from './paths.js';
+import { assertRelativeSafe, isInside, resolveInside } from './paths.js';
 
 export interface ExtractOptions {
   /** Drop a single shared top-level folder (e.g. `ffmpeg-9.1-essentials_build/`). Default true. */
   stripTopLevel?: boolean;
   maxEntries?: number;
   maxTotalBytes?: number;
+  /** macOS only: application bundles rely on relative symlinks. Each must stay inside the destination. */
+  allowSymlinks?: boolean;
 }
 
 export interface ExtractResult {
@@ -24,11 +29,131 @@ export class ArchiveError extends Error {
   }
 }
 
-interface PlannedEntry {
-  entry: yauzl.Entry;
-  rel: string; // safe, normalized, post-strip
+const MAX_ENTRIES = 200_000;
+const MAX_TOTAL = 8 * 1024 ** 3;
+
+/** One archive member, independent of the archive format. */
+interface RawEntry<S> {
+  name: string;
   isDir: boolean;
+  size: number;
+  mode: number;
+  /** Symlink target. */
+  link?: string;
+  source: S;
 }
+
+interface PlannedEntry<S> extends RawEntry<S> {
+  rel: string; // safe, normalized, post-strip
+}
+
+/** Pure planning step: throws ArchiveError/PathSecurityError on any unsafe entry, before anything is written. */
+function planEntries<S>(entries: RawEntry<S>[], opts: ExtractOptions): { items: PlannedEntry<S>[]; stripped?: string } {
+  const maxTotal = opts.maxTotalBytes ?? MAX_TOTAL;
+  const staged: { entry: RawEntry<S>; segs: string[] }[] = [];
+  let total = 0;
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    const unified = entry.name.replace(/\\/g, '/');
+    // macOS resource-fork clutter, and the "./" root entry some tar tools write.
+    if (unified.startsWith('__MACOSX/') || /(^|\/)\._[^/]*$/.test(unified) || /^(\.\/?)+$/.test(unified)) continue;
+    const safe = assertRelativeSafe(entry.name, `archive entry "${entry.name}"`);
+    if (entry.link !== undefined && !opts.allowSymlinks) throw new ArchiveError(`archive entry "${entry.name}" is a symbolic link`);
+    total += entry.size;
+    if (total > maxTotal) throw new ArchiveError(`archive expands beyond the ${maxTotal} byte limit`);
+    const key = safe.toLowerCase();
+    if (!entry.isDir && seen.has(key)) throw new ArchiveError(`archive contains duplicate entry "${safe}"`);
+    seen.add(key);
+    staged.push({ entry, segs: safe.split('/') });
+  }
+  let stripped: string | undefined;
+  if (opts.stripTopLevel !== false && staged.length > 0) {
+    const first = staged[0]!.segs[0]!;
+    const sharesTop = staged.every((s) => s.segs[0] === first);
+    const hasNested = staged.some((s) => s.segs.length > 1);
+    // A wrapper is a folder: a file or link by that name is content, not packaging.
+    const isFolder = staged.every((s) => s.segs.length > 1 || s.entry.isDir);
+    // A lone `Foo.app/` is the application itself, not a wrapper folder.
+    if (sharesTop && hasNested && isFolder && !/\.app$/i.test(first)) stripped = first;
+  }
+  const items: PlannedEntry<S>[] = [];
+  for (const s of staged) {
+    const segs = stripped ? s.segs.slice(1) : s.segs;
+    if (segs.length === 0) continue; // the top folder entry itself
+    items.push({ ...s.entry, rel: segs.join('/') });
+  }
+  checkLinks(items);
+  return { items, ...(stripped ? { stripped } : {}) };
+}
+
+function checkLinks(items: PlannedEntry<unknown>[]): void {
+  const links = new Set<string>();
+  for (const i of items) {
+    if (i.link === undefined) continue;
+    const to = path.posix.join(path.posix.dirname(i.rel), i.link);
+    if (!i.link || i.link.includes('\0') || i.link.includes('\\') || i.link.startsWith('/') || to === '..' || to.startsWith('../')) {
+      throw new ArchiveError(`symbolic link "${i.rel}" points outside the package`);
+    }
+    links.add(i.rel.toLowerCase());
+  }
+  if (!links.size) return;
+  for (const i of items) {
+    const segs = i.rel.toLowerCase().split('/');
+    for (let n = 1; n < segs.length; n++) {
+      if (links.has(segs.slice(0, n).join('/'))) throw new ArchiveError(`archive entry "${i.rel}" is written through a symbolic link`);
+    }
+  }
+}
+
+/** Every symlink under `dir` must resolve (through any chain of links) to something inside `dir`. */
+export function assertLinksInside(dir: string): void {
+  const base = fs.realpathSync(dir);
+  const walk = (d: string): void => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) walk(full);
+      if (!e.isSymbolicLink()) continue;
+      let real: string;
+      try {
+        real = fs.realpathSync(full);
+      } catch {
+        throw new ArchiveError(`symbolic link "${path.relative(dir, full)}" is broken`);
+      }
+      if (!isInside(base, real)) throw new ArchiveError(`symbolic link "${path.relative(dir, full)}" points outside the package`);
+    }
+  };
+  walk(dir);
+}
+
+async function writeEntries<S>(destDir: string, items: PlannedEntry<S>[], open: (source: S) => Promise<Readable>): Promise<{ files: number; bytes: number }> {
+  fs.mkdirSync(destDir, { recursive: true });
+  let files = 0;
+  let bytes = 0;
+  for (const p of items) {
+    if (p.link !== undefined) continue;
+    const target = resolveInside(destDir, p.rel, `archive entry "${p.name}"`);
+    if (p.isDir) {
+      fs.mkdirSync(target, { recursive: true });
+      continue;
+    }
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    await pipeline(await open(p.source), fs.createWriteStream(target, { flags: 'wx' }));
+    if (p.mode & 0o111) fs.chmodSync(target, 0o755);
+    files++;
+    bytes += p.size;
+  }
+  // Links go in last, so no file is ever written through one.
+  const links = items.filter((p) => p.link !== undefined);
+  for (const p of links) {
+    const target = resolveInside(destDir, p.rel, `archive entry "${p.name}"`);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.symlinkSync(p.link!, target);
+  }
+  if (links.length) assertLinksInside(destDir);
+  return { files, bytes };
+}
+
+// ───────────────────────── zip ─────────────────────────
 
 function openZip(file: string): Promise<yauzl.ZipFile> {
   return new Promise((resolve, reject) => {
@@ -56,9 +181,17 @@ function readAllEntries(zf: yauzl.ZipFile, maxEntries: number): Promise<yauzl.En
   });
 }
 
-function isSymlink(e: yauzl.Entry): boolean {
-  const mode = (e.externalFileAttributes >>> 16) & 0xffff;
-  return (mode & 0o170000) === 0o120000;
+function zipStream(zf: yauzl.ZipFile, entry: yauzl.Entry): Promise<Readable> {
+  return new Promise((resolve, reject) => {
+    zf.openReadStream(entry, (err, s) => (err || !s ? reject(new ArchiveError(err?.message ?? 'cannot read entry')) : resolve(s as Readable)));
+  });
+}
+
+async function zipLinkTarget(zf: yauzl.ZipFile, entry: yauzl.Entry): Promise<string> {
+  if (entry.uncompressedSize > 4096) throw new ArchiveError(`symbolic link "${entry.fileName}" has an oversized target`);
+  const chunks: Buffer[] = [];
+  for await (const c of await zipStream(zf, entry)) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 /**
@@ -66,76 +199,222 @@ function isSymlink(e: yauzl.Entry): boolean {
  * drive letters / symlinks / size bombs), then extract into `destDir`.
  */
 export async function extractZip(zipFile: string, destDir: string, opts: ExtractOptions = {}): Promise<ExtractResult> {
-  const maxEntries = opts.maxEntries ?? 200_000;
-  const maxTotal = opts.maxTotalBytes ?? 8 * 1024 ** 3;
   const zf = await openZip(zipFile);
   try {
-    const entries = await readAllEntries(zf, maxEntries);
-    const planned = planEntries(entries, opts.stripTopLevel !== false, maxTotal);
-    fs.mkdirSync(destDir, { recursive: true });
-    let files = 0;
-    let bytes = 0;
-    for (const p of planned.items) {
-      const target = resolveInside(destDir, p.rel, `archive entry "${p.entry.fileName}"`);
-      if (p.isDir) {
-        fs.mkdirSync(target, { recursive: true });
-        continue;
-      }
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      const stream = await new Promise<NodeJS.ReadableStream>((resolve, reject) => {
-        zf.openReadStream(p.entry, (err, s) => (err || !s ? reject(new ArchiveError(err?.message ?? 'cannot read entry')) : resolve(s)));
+    const raw: RawEntry<yauzl.Entry>[] = [];
+    for (const e of await readAllEntries(zf, opts.maxEntries ?? MAX_ENTRIES)) {
+      const mode = (e.externalFileAttributes >>> 16) & 0xffff;
+      const isLink = (mode & 0o170000) === 0o120000;
+      raw.push({
+        name: e.fileName,
+        isDir: e.fileName.endsWith('/') || e.fileName.endsWith('\\'),
+        size: e.uncompressedSize,
+        mode,
+        // Without permission to link, the target is irrelevant: planning rejects the entry.
+        ...(isLink ? { link: opts.allowSymlinks ? await zipLinkTarget(zf, e) : '' } : {}),
+        source: e,
       });
-      await pipeline(stream, fs.createWriteStream(target, { flags: 'wx' }));
-      files++;
-      bytes += p.entry.uncompressedSize;
     }
-    return { files, bytes, ...(planned.stripped ? { strippedTopLevel: planned.stripped } : {}) };
+    const planned = planEntries(raw, opts);
+    const written = await writeEntries(destDir, planned.items, (e) => zipStream(zf, e));
+    return { ...written, ...(planned.stripped ? { strippedTopLevel: planned.stripped } : {}) };
   } finally {
     zf.close();
   }
 }
 
-/** Pure planning step, exported for unit tests: throws ArchiveError/PathSecurityError on any unsafe entry. */
-export function planEntries(entries: yauzl.Entry[], strip: boolean, maxTotal: number): { items: PlannedEntry[]; stripped?: string } {
-  const staged: { entry: yauzl.Entry; segs: string[]; isDir: boolean }[] = [];
-  let total = 0;
-  const seen = new Set<string>();
-  for (const entry of entries) {
-    if (entry.fileName.startsWith('__MACOSX/')) continue;
-    const isDir = entry.fileName.endsWith('/') || entry.fileName.endsWith('\\');
-    const safe = assertRelativeSafe(entry.fileName, `archive entry "${entry.fileName}"`);
-    if (isSymlink(entry)) throw new ArchiveError(`archive entry "${entry.fileName}" is a symbolic link`);
-    total += entry.uncompressedSize;
-    if (total > maxTotal) throw new ArchiveError(`archive expands beyond the ${maxTotal} byte limit`);
-    const key = safe.toLowerCase();
-    if (!isDir && seen.has(key)) throw new ArchiveError(`archive contains duplicate entry "${safe}"`);
-    seen.add(key);
-    staged.push({ entry, segs: safe.split('/'), isDir });
-  }
-  let stripped: string | undefined;
-  if (strip && staged.length > 0) {
-    const first = staged[0]!.segs[0]!;
-    const sharesTop = staged.every((s) => s.segs[0] === first);
-    const hasNested = staged.some((s) => s.segs.length > 1);
-    if (sharesTop && hasNested) stripped = first;
-  }
-  const items: PlannedEntry[] = [];
-  for (const s of staged) {
-    const segs = stripped ? s.segs.slice(1) : s.segs;
-    if (segs.length === 0) continue; // the top folder entry itself
-    items.push({ entry: s.entry, rel: segs.join('/'), isDir: s.isDir });
-  }
-  return { items, ...(stripped ? { stripped } : {}) };
+export function looksLikeZip(file: string): boolean {
+  const buf = magic(file);
+  return buf[0] === 0x50 && buf[1] === 0x4b && (buf[2] === 3 || buf[2] === 5);
 }
 
-export function looksLikeZip(file: string): boolean {
+function magic(file: string): Buffer {
+  const buf = Buffer.alloc(4);
   try {
     const fd = fs.openSync(file, 'r');
-    const buf = Buffer.alloc(4);
     fs.readSync(fd, buf, 0, 4, 0);
     fs.closeSync(fd);
-    return buf[0] === 0x50 && buf[1] === 0x4b && (buf[2] === 3 || buf[2] === 5);
   } catch {
-    return false;
+    /* unreadable: matches nothing */
+  }
+  return buf;
+}
+
+// ───────────────────────── tar / tar.gz ─────────────────────────
+
+/** Passes data through until it exceeds `max` bytes. */
+function limit(max: number): Transform {
+  let seen = 0;
+  return new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      seen += chunk.length;
+      if (seen > max) cb(new ArchiveError(`archive expands beyond the ${max} byte limit`));
+      else cb(null, chunk);
+    },
+  });
+}
+
+interface TarSpan {
+  offset: number;
+  size: number;
+}
+
+const BLOCK = 512;
+
+function cstr(b: Buffer, start: number, length: number): string {
+  const field = b.subarray(start, start + length);
+  const end = field.indexOf(0);
+  return field.toString('utf8', 0, end === -1 ? length : end);
+}
+
+function tarNumber(b: Buffer, start: number, length: number): number {
+  if (b[start]! & 0x80) {
+    // GNU base-256, used for values that do not fit in octal.
+    let n = b[start]! & 0x7f;
+    for (let i = start + 1; i < start + length; i++) n = n * 256 + b[i]!;
+    return n;
+  }
+  const s = cstr(b, start, length).trim();
+  if (s && !/^[0-7]+$/.test(s)) throw new ArchiveError('corrupt tar header');
+  return s ? parseInt(s, 8) : 0;
+}
+
+/** pax records: "<length> <key>=<value>\n". */
+function paxRecords(data: Buffer): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (let pos = 0; pos < data.length; ) {
+    const space = data.indexOf(0x20, pos);
+    const length = space === -1 ? NaN : Number(data.toString('utf8', pos, space));
+    if (!(length > 0) || pos + length > data.length) break;
+    const record = data.toString('utf8', space + 1, pos + length - 1);
+    const eq = record.indexOf('=');
+    if (eq > 0) out[record.slice(0, eq)] = record.slice(eq + 1);
+    pos += length;
+  }
+  return out;
+}
+
+function readTar(fd: number, fileSize: number, maxEntries: number): RawEntry<TarSpan>[] {
+  const read = (offset: number, size: number): Buffer => {
+    const b = Buffer.alloc(size);
+    if (fs.readSync(fd, b, 0, size, offset) !== size) throw new ArchiveError('truncated tar archive');
+    return b;
+  };
+  const out: RawEntry<TarSpan>[] = [];
+  let pos = 0;
+  let next: { name?: string; link?: string; size?: number } = {};
+  while (pos + BLOCK <= fileSize) {
+    const h = read(pos, BLOCK);
+    if (h.every((x) => x === 0)) break;
+    let sum = 0;
+    for (let i = 0; i < BLOCK; i++) sum += i >= 148 && i < 156 ? 0x20 : h[i]!;
+    if (sum !== tarNumber(h, 148, 8)) throw new ArchiveError('not a tar archive (bad header checksum)');
+    const type = String.fromCharCode(h[156]!);
+    const size = next.size ?? tarNumber(h, 124, 12);
+    const offset = pos + BLOCK;
+    if (offset + size > fileSize) throw new ArchiveError('truncated tar archive');
+    pos = offset + Math.ceil(size / BLOCK) * BLOCK;
+
+    if (type === 'L' || type === 'K' || type === 'x' || type === 'g') {
+      if (size > 1024 * 1024) throw new ArchiveError('oversized tar header record');
+      const data = read(offset, size);
+      if (type === 'L') next.name = cstr(data, 0, data.length);
+      else if (type === 'K') next.link = cstr(data, 0, data.length);
+      else if (type === 'x') {
+        const r = paxRecords(data);
+        next = { ...next, ...(r.path ? { name: r.path } : {}), ...(r.linkpath ? { link: r.linkpath } : {}), ...(r.size ? { size: Number(r.size) } : {}) };
+      }
+      continue;
+    }
+
+    const prefix = cstr(h, 257, 6).startsWith('ustar') ? cstr(h, 345, 155) : '';
+    const name = next.name ?? (prefix ? `${prefix}/${cstr(h, 0, 100)}` : cstr(h, 0, 100));
+    const link = next.link ?? cstr(h, 157, 100);
+    next = {};
+    const isDir = type === '5' || name.endsWith('/');
+    if (!isDir && !['0', '\0', '7', '2'].includes(type)) throw new ArchiveError(`archive entry "${name}" is not a plain file, folder or symbolic link`);
+    out.push({
+      name,
+      isDir,
+      size: isDir || type === '2' ? 0 : size,
+      mode: tarNumber(h, 100, 8),
+      ...(type === '2' ? { link } : {}),
+      source: { offset, size },
+    });
+    if (out.length > maxEntries) throw new ArchiveError(`archive has more than ${maxEntries} entries`);
+  }
+  return out;
+}
+
+/** Same guarantees as `extractZip`, for `.tar` and `.tar.gz`. */
+export async function extractTar(tarFile: string, destDir: string, opts: ExtractOptions = {}): Promise<ExtractResult> {
+  const head = magic(tarFile);
+  const gzipped = head[0] === 0x1f && head[1] === 0x8b;
+  const plain = gzipped ? `${tarFile}.tar` : tarFile;
+  let fd: number | undefined;
+  try {
+    if (gzipped) {
+      try {
+        // Headers and padding come on top of the file bytes, hence the slack.
+        await pipeline(fs.createReadStream(tarFile), createGunzip(), limit((opts.maxTotalBytes ?? MAX_TOTAL) + 256 * 1024 ** 2), fs.createWriteStream(plain));
+      } catch (e) {
+        throw e instanceof ArchiveError ? e : new ArchiveError(`cannot decompress: ${(e as Error).message}`);
+      }
+    }
+    fd = fs.openSync(plain, 'r');
+    const planned = planEntries(readTar(fd, fs.fstatSync(fd).size, opts.maxEntries ?? MAX_ENTRIES), opts);
+    const written = await writeEntries(destDir, planned.items, async ({ offset, size }) => {
+      return size === 0 ? Readable.from([]) : fs.createReadStream(plain, { start: offset, end: offset + size - 1 });
+    });
+    return { ...written, ...(planned.stripped ? { strippedTopLevel: planned.stripped } : {}) };
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+    if (gzipped) fs.rmSync(plain, { force: true });
+  }
+}
+
+// ───────────────────────── dmg (macOS) ─────────────────────────
+
+function hdiutil(args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = execFile('hdiutil', args, { timeout: 5 * 60_000 }, (err, _out, stderr) => (err ? reject(new ArchiveError(`hdiutil ${args[0]} failed: ${(stderr || err.message).toString().trim()}`)) : resolve()));
+    child.stdin?.end('Y\n'); // some images show a licence agreement before mounting
+  });
+}
+
+/** Mount a disk image read-only, copy the application(s) out of it and unmount. */
+export async function extractDmg(dmgFile: string, destDir: string): Promise<void> {
+  const mount = `${destDir}.mnt`;
+  fs.mkdirSync(mount, { recursive: true });
+  let attached = false;
+  try {
+    await hdiutil(['attach', '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', mount, dmgFile]);
+    attached = true;
+    const apps = fs.readdirSync(mount, { withFileTypes: true }).filter((e) => e.isDirectory() && /\.app$/i.test(e.name));
+    if (!apps.length) throw new ArchiveError('disk image contains no application');
+    for (const a of apps) fs.cpSync(path.join(mount, a.name), path.join(destDir, a.name), { recursive: true, verbatimSymlinks: true });
+    assertLinksInside(destDir);
+  } finally {
+    if (attached) await hdiutil(['detach', mount, '-force']).catch(() => undefined);
+    try {
+      fs.rmdirSync(mount); // never recursive: it may still be a mounted volume
+    } catch {
+      /* left for staging cleanup */
+    }
+  }
+}
+
+// ───────────────────────── gzip'd files ─────────────────────────
+
+/** Replace every `x.gz` under `dir` with `x`. */
+export async function gunzipFiles(dir: string, maxTotalBytes = 1024 ** 3): Promise<void> {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) await gunzipFiles(full, maxTotalBytes);
+    if (!e.isFile() || !/\.gz$/i.test(e.name) || /\.tar\.gz$/i.test(e.name)) continue;
+    const target = full.slice(0, -3);
+    if (fs.existsSync(target)) continue;
+    await pipeline(fs.createReadStream(full), createGunzip(), limit(maxTotalBytes), fs.createWriteStream(target, { flags: 'wx' }));
+    fs.rmSync(full);
   }
 }

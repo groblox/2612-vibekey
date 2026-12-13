@@ -80,9 +80,18 @@ export function detectRoot(opts: { root?: string; env?: NodeJS.ProcessEnv } = {}
   return path.resolve(chosen);
 }
 
-export function rootPaths(root: string): RootPaths {
+/**
+ * Installed programs are OS- and CPU-specific, so one drive keeps a folder per Mac flavour next to
+ * the Windows one. `Data/`, `Catalog/` and `config.json` are shared.
+ */
+export function appsDirName(platform: string = process.platform, arch: string = process.arch): string {
+  if (platform !== 'darwin') return 'Apps';
+  return arch === 'arm64' ? 'Apps-mac' : 'Apps-mac-intel';
+}
+
+export function rootPaths(root: string, platform?: string, arch?: string): RootPaths {
   const r = path.resolve(root);
-  const apps = path.join(r, 'Apps');
+  const apps = path.join(r, appsDirName(platform, arch));
   const state = path.join(r, 'Data', '.vibekey');
   return {
     root: r,
@@ -99,8 +108,8 @@ export function rootPaths(root: string): RootPaths {
 }
 
 /** Create the portable folder skeleton and seed bundled catalogs when the root is not the program dir. */
-export function ensureRoot(root: string): RootPaths {
-  const p = rootPaths(root);
+export function ensureRoot(root: string, platform?: string, arch?: string): RootPaths {
+  const p = rootPaths(root, platform, arch);
   for (const d of [p.apps, p.data, p.catalog, p.userCatalog, p.state, p.cache]) fs.mkdirSync(d, { recursive: true });
   const bundled = path.join(programDir(), 'Catalog');
   if (path.resolve(bundled) !== path.resolve(p.catalog) && fs.existsSync(bundled)) {

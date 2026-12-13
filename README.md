@@ -2,8 +2,9 @@
 
 A LiberKey-inspired **portable launcher and GitHub auto-updating package hub** for vibe-coded apps, indie tools and open-source projects.
 
-- **100% portable.** Everything lives in one folder (`Apps/`, `Data/`, `Catalog/`, `config.json`). Paths are relative, nothing touches the Windows Registry. Copy the folder to a USB stick or external SSD and it keeps working.
-- **Auto-updating from GitHub.** Releases (`.zip` / single `.exe`) and repositories (`git pull --ff-only` or archive replace) with SHA-256 verification, atomic swap and one-step rollback.
+- **100% portable.** Everything lives in one folder (`Apps/`, `Data/`, `Catalog/`, `config.json`). Paths are relative and VibeKey writes nothing to the Windows Registry or system folders. Copy the folder to a USB stick or external SSD and it keeps working.
+- **Windows and macOS.** One drive serves both: each OS downloads its own builds into its own folder and shares your catalog, settings and `Data/`.
+- **Auto-updating from GitHub.** Releases (`.zip`, `.tar.gz`, `.dmg` or a single executable) and repositories (`git pull --ff-only` or archive replace) with SHA-256 verification, atomic swap and one-step rollback.
 - **Compact launcher UI.** Dark-first, categories, instant `/` search, favorites, Installed / Discover / Updates views, one-click Launch / Install / Update / Open Folder / Rollback / Uninstall, and a **+ Add from GitHub** wizard.
 - **Full CLI** (`vibekey`) for headless and scripted use.
 - **Minimal dependencies.** Node.js + TypeScript, one runtime dependency (`yauzl`, for safe zip reading), zero-build vanilla-JS UI.
@@ -29,19 +30,56 @@ node dist/cli.js ui --port 4500    :: pick a port (also: "port" in config.json)
 
 Set `GITHUB_TOKEN` (or run `gh auth login`) to lift GitHub's 60 requests/hour anonymous limit. Update checks use ETag revalidation, so repeat checks are nearly free either way. The token is read at runtime, sent only to `api.github.com`, and never written to disk.
 
+## Quick start (macOS)
+
+Requires Node.js 20+ (or unzip the macOS Node build into `Runtime/node-mac/`).
+
+```sh
+git clone https://github.com/groblox/2612-vibekey
+cd 2612-vibekey
+./VibeKey.command          # builds on first run, then opens the launcher
+```
+
+Or double-click `VibeKey.command` in Finder. Command-line tools open in Terminal. If you download the repo as a ZIP instead of cloning it, macOS will ask you to allow the script the first time.
+
+Format a shared drive as **exFAT** so both systems can write to it. Some Mac apps contain symbolic links, which exFAT may not hold; if one fails to install there, keep the folder on a Mac-formatted disk.
+
+## Power-outage kit
+
+Install these **while you still have internet and power** — on each OS you plan to use.
+
+| Need | Tools |
+|---|---|
+| Search a pile of PDFs | dnGrep (Windows) · ripgrep-all (macOS) |
+| Local AI | Unsloth Desktop |
+| Network | Trippy, gping, Angry IP Scanner |
+| Microcontrollers | Arduino IDE, esptool |
+| Off-grid radio | Meshtastic Web, MeshCore Open, MeshCore CLI |
+
+Some need one more step before they work offline:
+
+- **ripgrep-all** reads PDFs with `pdftotext`: `brew install poppler`.
+- **Unsloth** downloads its engine and models on first use. On Windows its download is a normal installer, so it lives on that PC rather than the drive. The macOS app needs Apple Silicon.
+- **Arduino IDE** stores board packages and libraries in your user folder, not on the drive.
+- **MeshCore CLI** (and GPStitch) need [`uv`](https://docs.astral.sh/uv/); launch once so it can fetch Python packages.
+- **Angry IP Scanner** on Windows needs Java.
+- **Meshtastic Web** needs Chrome or Edge for USB and Bluetooth.
+
 ## Folder layout
 
 ```
 VibeKey/                 <- VIBEKEY_ROOT (auto-detected; override with --root or the VIBEKEY_ROOT env var)
-├─ VibeKey.cmd           portable launcher
+├─ VibeKey.cmd           launcher (Windows)
+├─ VibeKey.command       launcher (macOS)
 ├─ config.json           port, pinned apps, catalog toggles  (created on first run)
 ├─ Catalog/
-│  ├─ starter.json            12 verified open-source projects
+│  ├─ starter.json            23 verified open-source projects
 │  ├─ examples-ben-vibe.json  templates for local vibe-coded projects (off by default)
 │  └─ user/                   manifests saved from "Add from GitHub"
 ├─ Apps/<id>/            installed apps          (.vibekey.json records version + provenance)
 │  ├─ .rollback/<id>/    previous version, kept during/after an update
 │  └─ .staging/          scratch space, cleaned on start
+├─ Apps-mac/             the same, for Apple Silicon Macs (Apps-mac-intel/ for Intel)
 ├─ Data/<id>/            YOUR data for each app — never touched by update/rollback/uninstall
 │  └─ .vibekey/          update-check cache, GitHub ETag cache
 ├─ dist/  src/  ui/      the program itself
@@ -74,7 +112,7 @@ Global: `--root <dir>`. Exit codes: `0` ok, `1` failure (including unresolved en
 Three portable package types (validated by `src/core/manifest.ts`; see `Catalog/*.json` for real examples):
 
 ```jsonc
-// github-release: latest release -> matching Windows asset -> Apps/<id>/
+// github-release: latest release -> matching asset -> Apps/<id>/
 { "id": "ripgrep", "name": "ripgrep", "description": "…", "category": "AI & Dev",
   "type": "github-release", "repo": "BurntSushi/ripgrep",
   "asset": { "pattern": "ripgrep-*-x86_64-pc-windows-msvc.zip" },   // glob; must match exactly ONE asset
@@ -90,8 +128,18 @@ Three portable package types (validated by `src/core/manifest.ts`; see `Catalog/
   "launch": { "kind": "static", "path": "index.html" } }
 ```
 
-Categories: `AI & Dev`, `Audio & Media`, `Maps & 3D`, `Productivity`, `System & Files`, `Creative & Retro`.
-Launch kinds: `exe` (glob resolved inside the app folder; `console: true` opens a terminal with the app on `PATH`), `command` (bare command name + args, optional localhost `openUrl`), `static` (served by VibeKey at `/app/<id>/`, sandboxed), `url`.
+Add `platforms` to support more than one OS. Each entry overrides the fields above it (`repo`, `asset`, `launch`, `persist`, `setup`, …), and only the listed platforms are offered. Without it, the manifest is used everywhere.
+
+```jsonc
+"platforms": {
+  "win32": {},                              // the fields above, unchanged
+  "darwin-arm64": { "asset": { "pattern": "tool-*-aarch64-apple-darwin.tar.gz" }, "launch": { "kind": "exe", "path": "**/tool" } },
+  "darwin-x64":   { "asset": { "pattern": "tool-*-x86_64-apple-darwin.tar.gz" },  "launch": { "kind": "exe", "path": "**/tool" } }
+}
+```
+
+Categories: `AI & Dev`, `Audio & Media`, `Maps & 3D`, `Productivity`, `System & Files`, `Creative & Retro`, `Network`, `Radio & Hardware`.
+Launch kinds: `exe` (glob resolved inside the app folder; `console: true` opens a terminal with the app on `PATH`), `command` (bare command name + args, optional localhost `openUrl`), `static` (served by VibeKey at `/app/<id>/`, sandboxed; `isolated: true` serves it on its own localhost port instead, so it keeps browser storage and USB/Bluetooth access), `url`.
 
 ## How updates work
 
@@ -102,7 +150,7 @@ Launch kinds: `exe` (glob resolved inside the app folder; `console: true` opens 
 
 ## Security notes
 
-- Archives are fully validated **before** anything is written: `..`, absolute paths, drive letters, NTFS streams, reserved device names, symlinks, duplicate names, entry-count and size limits all reject the whole archive (Zip Slip).
+- Archives are fully validated **before** anything is written: `..`, absolute paths, drive letters, NTFS streams, reserved device names, symlinks (on macOS, relative links that stay inside the app are allowed), duplicate names, entry-count and size limits all reject the whole archive (Zip Slip).
 - Manifest paths must be relative and cannot escape the app folder; `command`/`setup` use bare command names with shell-safe arguments.
 - The UI server binds to `127.0.0.1`, checks the `Host` header (DNS rebinding), requires an `X-VibeKey` header and same-origin `Origin` on every mutation (CSRF), and serves hosted apps under a `sandbox` CSP so they cannot call the launcher API.
 - `setup` steps (e.g. `npm install`) run third-party code. Add from GitHub shows them in the preview before you install.
@@ -112,6 +160,7 @@ Launch kinds: `exe` (glob resolved inside the app folder; `console: true` opens 
 ```bash
 npm run typecheck && npm run build && npm test   # = npm run check
 npm run test:live                                # read-only checks of the starter catalog against the real GitHub API
+npm run test:install                             # really install every entry for this OS (~1 GB, temp folder)
 ```
 
 Tests mock the GitHub HTTP API with a local server and use temporary `VIBEKEY_ROOT` folders; the Playwright smoke test (`tests/e2e`) drives the real UI in headless Chromium (`npx playwright install chromium` once).

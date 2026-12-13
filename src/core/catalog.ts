@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { VibeKeyConfig } from './config.js';
-import { validateManifest, type PackageManifest } from './manifest.js';
+import { forPlatform, validateManifest, type PackageManifest } from './manifest.js';
 import type { RootPaths } from './paths.js';
 
 export interface CatalogSource {
@@ -18,6 +18,8 @@ export interface LoadedCatalog {
   entries: PackageManifest[];
   sources: CatalogSource[];
   errors: string[];
+  /** Ids in an enabled list that have no build for this OS. */
+  unsupported: Set<string>;
 }
 
 function readJson(file: string): unknown {
@@ -30,10 +32,17 @@ function isEnabled(cfg: VibeKeyConfig, name: string): boolean {
 }
 
 /** Load `Catalog/*.json` (curated lists, toggleable) plus `Catalog/user/*.json` (saved add-github manifests). */
-export function loadCatalog(p: RootPaths, cfg: VibeKeyConfig): LoadedCatalog {
+export function loadCatalog(p: RootPaths, cfg: VibeKeyConfig, platform: string = process.platform, arch: string = process.arch): LoadedCatalog {
   const entries = new Map<string, PackageManifest>();
   const sources: CatalogSource[] = [];
   const errors: string[] = [];
+  const unsupported = new Set<string>();
+
+  const add = (m: PackageManifest): void => {
+    const here = forPlatform(m, platform, arch);
+    if (here) entries.set(m.id, here);
+    else unsupported.add(m.id);
+  };
 
   const ingest = (raw: unknown, origin: string): PackageManifest[] => {
     const out: PackageManifest[] = [];
@@ -71,10 +80,10 @@ export function loadCatalog(p: RootPaths, cfg: VibeKeyConfig): LoadedCatalog {
       title: (!Array.isArray(doc) && doc.name) || name,
       ...(!Array.isArray(doc) && doc.description ? { description: doc.description } : {}),
       enabled,
-      count: items.length,
+      count: items.filter((m) => forPlatform(m, platform, arch)).length,
       user: false,
     });
-    if (enabled) for (const m of items) entries.set(m.id, m);
+    if (enabled) for (const m of items) add(m);
   }
 
   let userFiles: string[] = [];
@@ -94,9 +103,9 @@ export function loadCatalog(p: RootPaths, cfg: VibeKeyConfig): LoadedCatalog {
   }
   if (userItems.length > 0) {
     sources.push({ name: 'user', file: 'user/', title: 'My GitHub additions', enabled: true, count: userItems.length, user: true });
-    for (const m of userItems) entries.set(m.id, m); // user manifests override curated ones
+    for (const m of userItems) add(m); // user manifests override curated ones
   }
-  return { entries: [...entries.values()], sources, errors };
+  return { entries: [...entries.values()], sources, errors, unsupported };
 }
 
 export function saveUserManifest(p: RootPaths, m: PackageManifest): string {
