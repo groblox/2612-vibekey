@@ -6,6 +6,7 @@ import { loadConfig, saveConfig, type VibeKeyConfig } from './config.js';
 import { ArchiveError, extractZip, looksLikeZip } from './extract.js';
 import { globToRegExp, hasGlob, matchAsset } from './glob.js';
 import { GithubClient, type GhRelease } from './github.js';
+import { guardedMove, setupFingerprints } from './gitguard.js';
 import {
   assertManifest,
   isExternalReference,
@@ -577,6 +578,7 @@ export class Engine {
       }
     }
     await this.runSetup(m, stage, progress);
+    const setupChanges = useGit && m.setup?.length ? await setupFingerprints(stage, this.persistPaths(m)) : {};
     if (m.setup?.length) warnings.push(`Ran setup: ${m.setup.map((s) => [s.command, ...(s.args ?? [])].join(' ')).join(' && ')}`);
     return {
       id: m.id,
@@ -586,6 +588,7 @@ export class Engine {
       method: useGit ? 'git' : 'zipball',
       manifest: m,
       source: { repo: m.repo, ...(r.tag ? { tag: r.tag } : {}), ...(r.branch ? { branch: r.branch } : {}), ...(commit ? { commit } : {}) },
+      ...(Object.keys(setupChanges).length ? { setupChanges } : {}),
     };
   }
 
@@ -607,13 +610,19 @@ export class Engine {
     }
     const before = await git(['rev-parse', 'HEAD'], dir);
     try {
-      progress({ phase: 'download', message: 'git pull --ff-only' });
-      await git(['pull', '--ff-only', 'origin', branch], dir);
-      await this.runSetup(m, dir, progress);
+      progress({ phase: 'download', message: 'git fetch' });
+      await git(['fetch', 'origin', branch], dir);
     } catch (e) {
-      await git(['reset', '--hard', before], dir).catch(() => undefined); // restore the working tree
-      throw new Error(`Update failed and was rolled back to ${before.slice(0, 7)}: ${(e as Error).message}`);
+      throw new Error(`Update failed; nothing was changed: ${(e as Error).message}`);
     }
+    const target = await git(['rev-parse', 'FETCH_HEAD'], dir);
+    const persist = this.persistPaths(m, installed.manifest);
+    let setupChanges: Record<string, string> = {};
+    await guardedMove(this.gitGuard(m.id, installed, target, persist), 'update', async () => {
+      await git(['merge', '--ff-only', '--no-overwrite-ignore', target], dir);
+      await this.runSetup(m, dir, progress);
+      setupChanges = await setupFingerprints(dir, persist);
+    });
     const after = await git(['rev-parse', 'HEAD'], dir);
     const info: InstalledInfo = {
       ...installed,
@@ -622,11 +631,21 @@ export class Engine {
       previousVersion: installed.version,
       previousCommit: before,
       source: { ...installed.source, commit: after },
+      setupChanges,
     };
     writeInstalled(dir, info);
     this.clearUpdateResult(m.id);
     progress({ phase: 'done' });
     return { id: m.id, action: 'update', version: info.version, previousVersion: installed.version, warnings: [], message: `Updated ${m.name}: ${installed.version} → ${info.version}` };
+  }
+
+  /** `persist` from every manifest that applies, plus VibeKey's own state file. */
+  private persistPaths(...manifests: (PackageManifest | undefined)[]): string[] {
+    return [...new Set([STATE_FILE, ...manifests.flatMap((m) => m?.persist ?? [])])];
+  }
+
+  private gitGuard(id: string, installed: InstalledInfo, target: string, persist: string[]) {
+    return { dir: this.appDir(id), target, persist, setupChanges: installed.setupChanges ?? {}, backupParent: path.join(this.paths.data, id) };
   }
 
   private async buildLocal(m: LocalAppManifest, stage: string, progress: ProgressFn): Promise<InstalledInfo> {
@@ -659,7 +678,11 @@ export class Engine {
         if (!installed.previousCommit) throw new Error(`No previous version to roll back to for "${id}".`);
         const dir = this.appDir(id);
         const current = await git(['rev-parse', 'HEAD'], dir);
-        await git(['reset', '--hard', installed.previousCommit], dir);
+        const target = installed.previousCommit;
+        const persist = this.persistPaths(this.findManifest(id), m);
+        await guardedMove(this.gitGuard(id, installed, target, persist), 'roll back', async () => {
+          await git(['reset', '--keep', target], dir);
+        });
         const branch = installed.source?.branch ?? 'HEAD';
         const info: InstalledInfo = {
           ...installed,
@@ -668,6 +691,7 @@ export class Engine {
           previousCommit: current,
           updatedAt: new Date().toISOString(),
           source: { ...installed.source, commit: installed.previousCommit },
+          setupChanges: {},
         };
         writeInstalled(dir, info);
         this.clearUpdateResult(id);

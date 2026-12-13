@@ -25,6 +25,8 @@ export interface InstalledInfo {
   };
   /** git method only: commit to return to on rollback. */
   previousCommit?: string;
+  /** git method only: tracked files `setup` rewrote (path -> SHA-256), so they don't count as user edits. */
+  setupChanges?: Record<string, string>;
   previousVersion?: string;
   /** reference mode: path (relative to root) of the wrapped folder. */
   reference?: string;
