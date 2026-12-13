@@ -9,6 +9,7 @@ import { launchApp, openFolder, browserCommand } from './core/launch.js';
 import { detectRoot } from './core/paths.js';
 import { serveIsolated } from './core/staticserve.js';
 import { defaultSpawner } from './core/proc.js';
+import { transcribe } from './core/voice.js';
 import { startServer } from './server/server.js';
 
 export interface CliIO {
@@ -31,6 +32,7 @@ Usage: vibekey [--root <dir>] <command> [options]
   remove <id> [--purge]           uninstall (keeps Data/<id>/ unless --purge)
   launch <id>                     start an installed app
   open <id>                       open an app's folder
+  transcribe <file> [--json]      turn a recording into text (--json adds times)
   add-github <owner/repo|url> [--save] [--install] [--json]
                                   inspect a repo and generate a manifest
   pin <id> | unpin <id>
@@ -255,6 +257,14 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
       }
       case 'open': {
         io.out(openFolder(engine, need('id')[0]!));
+        return 0;
+      }
+      case 'transcribe': {
+        const file = path.resolve(need('file')[0]!);
+        if (!fs.existsSync(file)) throw new Error(`No such file: ${file}`);
+        const r = await transcribe(engine, file, json ? {} : { onSegment: (s) => io.out(s.text) });
+        if (json) io.out(JSON.stringify(r, null, 2));
+        else if (!r.segments.length) io.err('No speech was found.');
         return 0;
       }
       case 'pin':

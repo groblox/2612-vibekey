@@ -108,6 +108,7 @@ Also keep in mind that a laptop and a small battery or power station go much fur
 | Recover files | [PhotoRec](https://www.cgsecurity.org/wiki/PhotoRec) | W M | Nothing (Mac: Rosetta) |
 | Repair partitions | [TestDisk](https://www.cgsecurity.org/wiki/TestDisk) | W M | Nothing (Mac: Rosetta) |
 | Local AI chat | [llama.cpp](https://github.com/ggml-org/llama.cpp) | W M | Download a model |
+| Speech to text | [Parakeet](https://huggingface.co/moondream/parakeet-ultra) with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | W M | Nothing |
 | Trace a broken link | [Trippy](https://github.com/fujiapple852/trippy) | W M | Nothing; usually needs administrator rights |
 | Watch a connection | [gping](https://github.com/orf/gping) | W M | Nothing |
 | Scan the local network | [Angry IP Scanner](https://github.com/angryip/ipscan) | W M | Windows: install Java |
@@ -163,6 +164,19 @@ Save one or more `.gguf` model files into `Data/llama-cpp/` ([models on Hugging 
 - The program is small (about 110 MB on Windows). Models are the large part.
 - **Your browser keeps the chat history**, so it does not travel with the drive.
 - Small models get facts wrong. Check anything that matters against a reference in Kiwix or your manuals.
+
+### Voice to text
+
+Open **Voice to text** on the left and press the set-up button. VibeKey first looks for the speech model on this computer (the Hugging Face cache, Downloads and the folders of common dictation apps) and copies it if the files are exactly right. Otherwise it downloads it: about 500 MB, 770 MB once installed.
+
+Then choose or drop in an audio or video file, or press **Record**. The text can be copied or saved, also as subtitles with times.
+
+- Everything runs on this computer, on the processor alone, and recordings are deleted from VibeKey's folder as soon as they are done. A minute of speech takes a few seconds on a desktop PC.
+- It understands 25 European languages and works out which one it hears. It does not translate and does not tell speakers apart.
+- Text appears a few minutes of speech at a time, so a short recording shows nothing until it is finished.
+- Most files are read by the browser. For the rest, install **FFmpeg** from Discover.
+- On the command line: `vibekey transcribe talk.wav`, or `--json` for times. Files other than 16-bit mono WAV need FFmpeg there.
+- Uninstalling also deletes the model.
 
 ### Recovering a damaged drive (PhotoRec, TestDisk)
 
@@ -258,6 +272,7 @@ check-updates [ids…] [--catalog] [--json]     read-only; --catalog checks ever
 install <id…>       update <id…> | --all
 rollback <id>       remove <id> [--purge]     --purge also deletes Data/<id>/
 launch <id>         open <id>                 open = show the app's folder
+transcribe <file> [--json]                    recording to text
 add-github <owner/repo|url> [--save] [--install] [--json]
 pin <id> | unpin <id>
 catalog list | enable <name> | disable <name>
@@ -280,14 +295,14 @@ health [--json]                               read-only report; exit 1 on proble
 | "The download stopped: nothing arrived for 60 seconds" | The connection dropped. Try again; slow but steady downloads are not cut off |
 | Kiwix says "Nothing to open yet" | Put `.zim` files in `Data/kiwix/` |
 | llama.cpp says "No models yet" | Put `.gguf` files in `Data/llama-cpp/` and relaunch |
-| A card shows "Unresolved" | Its source could not be reached or its download name changed. Run `check-updates <id>` for the reason |
+| A card shows "Latest version unknown" | Its source could not be reached or its download name changed. Run `check-updates <id>` for the reason |
 
 Install warnings are recorded in `Apps/<id>/.vibekey.json`. `health` lists broken installs.
 
 ## Limits
 
 - **"Portable" means VibeKey and its own files.** VibeKey writes nothing to the Windows Registry or system folders, but it cannot control what every program does. Arduino IDE keeps board packages in your user profile, some tools use the system temp folder, Mac apps may use `~/Library`, and chat history from web tools stays in your browser. Only some tools have been checked.
-- **Kiwix, PhotoRec and TestDisk are pinned versions.** They change only when the catalog is edited.
+- **Kiwix, PhotoRec, TestDisk and Voice to text are pinned versions.** They change only when the catalog is edited.
 - **It is not a sandbox.** Setup steps and installed programs run with your permissions.
 - **macOS has had less testing** than Windows: automated installs only, no hands-on use.
 

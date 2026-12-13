@@ -1,6 +1,6 @@
 # Handoff
 
-State of VibeKey as of **2026-12-13**, after PR #11. For whoever picks this up next, person or coding agent.
+State of VibeKey as of **2026-12-13**, with pull requests #13, #17, #18 and the voice one stacked on each other and not yet merged. For whoever picks this up next, person or coding agent.
 
 ## Start here
 
@@ -17,8 +17,8 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 
 ## Where things stand
 
-- `main` holds everything. No pull requests or issues were open before the one that added this file.
-- Catalogs: 27 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
+- `main` ends at PR #11. Merge the open pull requests in order, oldest first; each is based on the one before.
+- Catalogs: 28 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
 - The repository is private.
 
 | Change | PR |
@@ -29,6 +29,10 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | macOS support, outage tools | #7 |
 | Power Kit view; `github-installer` type (built for Unsloth Studio) | #9 |
 | Kiwix, calibre, PhotoRec, TestDisk, My tools; `download` type; llama.cpp in place of Unsloth | #11 |
+| README, architecture and manifest reference, this file | #13 |
+| Review fixes: settings kept on uninstall and rollback, no stalls, no stale builds | #17 |
+| Paper look, app pages, Update all | #18 |
+| Voice to text, `models` in manifests | closes #16 |
 
 ## Decisions, and why
 
@@ -44,17 +48,21 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | Personal tools in `mine.json` | One repository is private; CI and the live test skip them |
 | UI looks like Launchpad's Paper skin | The owner's preference. Colours and type come from its `paper.css`; the pictures are drawn once, not animated, to spare the battery |
 | UI not rewritten in Rust (Tauri) | It would show the same HTML. Start-up is 80 ms, and the one stall was a synchronous disk walk, since fixed. It would only save shipping Node |
+| Parakeet Ultra for speech, not Whisper or Apple's | Fewest mistakes of the models tested (below), fast on a processor alone, and the same on Windows and Mac. Apple's needs macOS 26 and a native app, so it cannot serve Windows at all |
+| sherpa-onnx to run it | Small prebuilt programs for all three systems. whisper.cpp publishes none for the Mac |
+| Models in `Data/`, not `Apps/` | Updates and rollbacks of the program would otherwise copy or lose 670 MB |
 | No UI build step, one runtime dependency | Keeps the folder small and easy to repair offline |
 
 ## What has been verified
 
-**Automated:** 299 tests pass with 4 skipped on the development PC; CI runs them on three systems. The live test (78 checks) passed. CI installed every public tool on Apple Silicon, Intel Mac and Windows runners on the last pull request.
+**Automated:** 328 tests pass with 3 skipped on the development PC; CI runs them on three systems. The live test (81 checks) passed. CI installed every public tool on Apple Silicon, Intel Mac and Windows runners on the last pull request.
 
 **By hand, on one Windows 11 PC:**
 
 - Kiwix: a real country map displayed, with no requests to other hosts.
 - llama.cpp: installed, launched and answered a chat request with a tiny test model; its device list showed the graphics card.
 - calibre, TestDisk, QPhotoRec, Jardin, thermal printer status: started. Jardin's page rendered.
+- Voice to text: a fresh install from the launcher, reuse of a model placed in a Hugging Face cache, an MP3, an MKV, a simulated microphone, stopping, copying and subtitles.
 - Uninstall kept `Data/`.
 - Registry, user environment variables and profile folders compared before and after for the #11 tools: no new entries.
 
@@ -65,6 +73,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 - Printing on paper through VibeKey's copy of the printer tool.
 - Running from a USB drive moved between computers.
 - Running the whole kit with the network off.
+- Voice to text with a real microphone, and in languages other than English.
 - Which device llama.cpp actually computed on.
 - Whether the tools from before #11 write outside the folder.
 
@@ -73,7 +82,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 Roughly in order of how much they would hurt.
 
 1. **A busy port is mistaken for the app** (`launch.ts`): if anything answers on `openUrl`, that page is opened.
-2. **Pinned downloads age silently.** Nothing reports a newer Kiwix or TestDisk.
+2. **Pinned downloads age silently.** Nothing reports a newer Kiwix, TestDisk or sherpa-onnx.
 3. The macOS TestDisk and PhotoRec builds are Intel only and will stop working if Rosetta goes away.
 4. `package.json` says MIT but there is no `LICENSE` file.
 
@@ -90,6 +99,6 @@ Roughly in order of how much they would hurt.
 - Test real installs in a throwaway root (`--root` or `new Engine({ root })`), not in your working copy.
 - After launching things in a test, close the terminal windows too, or the folder cannot be deleted.
 - TestDisk and PhotoRec raise an administrator prompt. `__COMPAT_LAYER=RunAsInvoker` suppresses it for a version check.
-- Some tests are skipped on Windows (`.tar.bz2`), so a mistake there appears only in CI.
+- Some tests are skipped on Windows (symlinks, disk images), so a mistake there appears only in CI.
 - llama.cpp and calibre release often, so `test:live` can start failing because a file was renamed upstream. Update the pattern and the snapshot in `tests/assets.test.ts`.
 - `install-smoke` downloads every public tool, so a slow or unavailable upstream can fail a pull request that did not cause it.

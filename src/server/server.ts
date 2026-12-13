@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { Engine, OperationResult, Progress } from '../core/engine.js';
@@ -8,15 +10,18 @@ import { inspectGithub } from '../core/inspect.js';
 import { launchApp, openFolder, type LaunchContext } from '../core/launch.js';
 import { CATEGORIES } from '../core/manifest.js';
 import { programDir } from '../core/paths.js';
+import { tempRecording, transcribe, voiceStatus, type Segment, type TranscribeOptions } from '../core/voice.js';
 import { HttpError, serveIsolated, serveStatic, type IsolatedApp } from '../core/staticserve.js';
 
 export interface Job {
   id: string;
-  kind: 'install' | 'update' | 'update-all';
+  kind: 'install' | 'update' | 'update-all' | 'transcribe';
   target: string;
   status: 'running' | 'done' | 'error';
   progress?: Progress;
   results?: OperationResult[];
+  /** Filled while a recording is transcribed. */
+  transcript?: { segments: Segment[]; seconds?: number };
   error?: string;
   startedAt: string;
 }
@@ -27,6 +32,8 @@ export interface ServerOptions {
   port?: number;
   uiDir?: string;
   launchCtx?: Pick<LaunchContext, 'dryRun' | 'spawner'>;
+  /** How the speech program is started; replaced in tests. */
+  voiceSpawn?: TranscribeOptions['spawnImpl'];
 }
 
 export interface RunningServer {
@@ -61,11 +68,29 @@ async function readJson(req: http.IncomingMessage, limit = 256 * 1024): Promise<
   }
 }
 
+/** Longer than a day of speech, or a few hours of video. */
+const MAX_RECORDING = 8 * 1024 ** 3;
+
+async function saveBody(req: http.IncomingMessage, file: string): Promise<void> {
+  let size = 0;
+  const limit = new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      size += chunk.length;
+      if (size > MAX_RECORDING) cb(new HttpError(413, 'This recording is too large'));
+      else cb(null, chunk);
+    },
+  });
+  await pipeline(req, limit, fs.createWriteStream(file));
+  if (!size) throw new HttpError(400, 'The recording is empty');
+}
+
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const { engine } = opts;
   const host = opts.host ?? engine.config.host;
   const uiDir = opts.uiDir ?? path.join(programDir(), 'ui');
   const jobs = new Map<string, Job>();
+  /** The one recording being transcribed: the model uses every core and 1 GB of memory. */
+  let listening: { job: Job; stop: AbortController } | undefined;
   let boundPort = 0;
   const isolated = new Map<string, Promise<IsolatedApp>>();
   const isolatedUrl = async (id: string, appRoot: string): Promise<string> => {
@@ -82,7 +107,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const allowedHosts = (): Set<string> => new Set([`127.0.0.1:${boundPort}`, `localhost:${boundPort}`, `[::1]:${boundPort}`]);
   const serverBase = () => `http://${host === 'localhost' ? 'localhost' : '127.0.0.1'}:${boundPort}`;
 
-  const startJob = (kind: Job['kind'], target: string, run: (onProgress: (p: Progress) => void) => Promise<OperationResult[]>): Job => {
+  const startJob = (kind: Job['kind'], target: string, run: (onProgress: (p: Progress) => void, job: Job) => Promise<OperationResult[]>): Job => {
     const job: Job = { id: randomBytes(6).toString('hex'), kind, target, status: 'running', startedAt: new Date().toISOString() };
     jobs.set(job.id, job);
     if (jobs.size > 100) {
@@ -91,7 +116,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
     run((p) => {
       job.progress = p;
-    })
+    }, job)
       .then((results) => {
         job.results = results;
         job.status = 'done';
@@ -100,6 +125,41 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         job.error = e instanceof Error ? e.message : String(e);
         job.status = 'error';
       });
+    return job;
+  };
+
+  const startTranscription = async (req: http.IncomingMessage): Promise<Job> => {
+    if (listening) throw new HttpError(409, 'Another recording is being transcribed. Wait for it to finish, or stop it.');
+    const file = tempRecording(engine);
+    try {
+      await saveBody(req, file);
+      if (listening) throw new HttpError(409, 'Another recording is being transcribed. Wait for it to finish, or stop it.');
+    } catch (e) {
+      fs.rmSync(file, { force: true });
+      throw e;
+    }
+    const stop = new AbortController();
+    const job = startJob('transcribe', 'recording', async (progress, self) => {
+      const segments: Segment[] = [];
+      self.transcript = { segments };
+      try {
+        const done = await transcribe(engine, file, {
+          signal: stop.signal,
+          ...(opts.voiceSpawn ? { spawnImpl: opts.voiceSpawn } : {}),
+          onStart: (total) => progress({ phase: 'setup', total }),
+          onSegment: (s, total) => {
+            segments.push(s);
+            progress({ phase: 'setup', received: s.end, total });
+          },
+        });
+        self.transcript = done;
+        return [];
+      } finally {
+        listening = undefined;
+        fs.rmSync(file, { force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    });
+    listening = { job, stop };
     return job;
   };
 
@@ -129,7 +189,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       catalogErrors: engine.catalogErrors,
       lastCheckedAt: engine.lastCheckedAt ?? null,
       // So a page opened (or reloaded) during an install can follow it.
-      jobs: [...jobs.values()].filter((j) => j.status === 'running'),
+      jobs: [...jobs.values()].filter((j) => j.status === 'running' && j.kind !== 'transcribe'),
       root: engine.paths.root,
     };
   };
@@ -157,6 +217,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (fresh) engine.reload(); // pick up catalog files edited by hand since the server started
           return send(res, 200, await engine.health({ fresh }));
         }
+        case 'voice':
+          return send(res, 200, await voiceStatus(engine));
         case 'export':
           return send(res, 200, engine.exportProfile(), {
             'content-disposition': `attachment; filename="vibekey-profile-${new Date().toISOString().slice(0, 10)}.json"`,
@@ -171,6 +233,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }
 
     if (method !== 'POST') throw new HttpError(405, 'Method not allowed');
+    if (head === 'transcribe') return send(res, 202, await startTranscription(req));
     const body = await readJson(req);
     const needId = (): string => {
       if (!arg) throw new HttpError(400, 'Missing package id');
@@ -190,6 +253,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       case 'check-updates': {
         const results = await engine.checkUpdates({ catalog: body.catalog === true });
         return send(res, 200, { results, checkedAt: engine.lastCheckedAt });
+      }
+      case 'transcribe-stop': {
+        if (listening?.job.id === needId()) listening.stop.abort();
+        return send(res, 200, { ok: true });
       }
       case 'launch': {
         const plan = await launchApp(engine, needId(), { serverBase: serverBase(), serveIsolated: isolatedUrl, ...opts.launchCtx });
@@ -266,6 +333,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     port: boundPort,
     host,
     close: async () => {
+      listening?.stop.abort();
       for (const app of isolated.values()) await app.then((a) => a.close()).catch(() => undefined);
       await new Promise<void>((resolve) => {
         server.closeAllConnections?.();

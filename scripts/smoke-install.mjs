@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Engine, findByGlob } from '../dist/core/engine.js';
 import { serveIsolated } from '../dist/core/staticserve.js';
+import { transcribe } from '../dist/core/voice.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vibekey-smoke-'));
 const engine = new Engine({ root });
@@ -54,7 +55,20 @@ async function startServerApp(m) {
   }
 }
 
+const SPEECH = 'https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/main/test_wavs/en.wav';
+
+/** Installing proves the files arrived; only a transcript proves that the program and the model work together here. */
+async function listen() {
+  const file = path.join(root, 'speech.wav');
+  fs.writeFileSync(file, Buffer.from(await (await fetch(SPEECH)).arrayBuffer()));
+  const { segments } = await transcribe(engine, file);
+  const text = segments.map((s) => s.text).join(' ');
+  if (!/country/i.test(text)) throw new Error(`unexpected transcript: "${text}"`);
+  return `heard: ${text.slice(0, 70)}`;
+}
+
 async function verify(m) {
+  if (m.launch.kind === 'view') return listen();
   if (m.type === 'github-installer') return startServerApp(m);
   const dir = engine.appDir(m.id);
   const l = m.launch;
