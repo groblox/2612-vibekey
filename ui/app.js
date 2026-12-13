@@ -908,7 +908,7 @@ async function openHealth() {
   ];
   if (h.rate?.remaining != null) facts.push(['GitHub requests', `${h.rate.remaining} of ${h.rate.limit} left${h.rate.authenticated ? ', signed in' : ''}`]);
   const section = (title, id, items) => (items.length ? [el('h3', { text: `${title} (${items.length})` }), el('ul', { class: 'checks', id }, items)] : []);
-  $('#health-body').replaceChildren(
+  $('#health-body').replaceChildren(...[
     el('p', { class: h.portable ? '' : 'alert', text: h.portable ? 'Everything VibeKey needs is inside one folder. Copy or move it to another drive and it keeps working.' : 'Some apps point outside this folder and will not travel with it.' }),
     ...section('Broken apps', 'health-broken', broken.map((a) => line(false, a.name === a.id ? a.id : `${a.name} (${h.appsDir}/${a.id})`, ...a.problems.map((p) => p.message)))),
     ...section('Catalog entries that could not be read', 'health-catalogs', h.catalogErrors.map((e) => line(false, e))),
@@ -921,7 +921,8 @@ async function openHealth() {
         const toggle = (e) => run(() => api('catalogs', { method: 'POST', body: { name: c.name, enabled: e.target.checked } }));
         return el('label', { class: 'catalog-row' }, el('input', { type: 'checkbox', checked: c.enabled, 'data-catalog': c.name, onchange: toggle }), `${c.title} (${c.count})`);
       }),
-  );
+    state.data?.standalone && el('p', { class: 'dim licenses' }, 'VibeKey includes Node.js and other open-source software. ', el('a', { class: 'link', href: 'licenses.txt', target: '_blank' }, 'Licenses')),
+  ].filter(Boolean));
   if (!$('#dlg-health').open) $('#dlg-health').showModal();
 }
 
@@ -969,6 +970,19 @@ document.addEventListener('themechange', syncTheme);
 syncTheme();
 
 $('#btn-check').addEventListener('click', checkUpdates);
+const showClosed = () => document.body.replaceChildren(el('p', { class: 'closed', text: 'VibeKey has closed. You can close this window.' }));
+$('#btn-quit').append(icon('quit'));
+$('#btn-quit').addEventListener('click', async () => {
+  const busy = state.jobs.size || voice.doing;
+  if (busy && !confirm('VibeKey is still working. Quit anyway?')) return;
+  try {
+    await api('quit', { method: 'POST', body: { force: true } });
+  } catch (e) {
+    return toast(e.message, true);
+  }
+  showClosed();
+  window.close();
+});
 $('#btn-voice').addEventListener('click', () => go({ page: 'voice' }));
 document.addEventListener('dragover', (e) => {
   if (state.onVoice && e.dataTransfer?.types.includes('Files')) e.preventDefault();
@@ -998,6 +1012,14 @@ for (const d of document.querySelectorAll('dialog')) {
   try {
     await refresh();
     readAddress();
+    if (state.data.standalone) {
+      $('#btn-quit').hidden = false;
+      // The packaged program ends when its last window does; this connection is how it knows.
+      new EventSource('/api/window').onerror = async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await api('ping').catch(showClosed);
+      };
+    }
   } catch (e) {
     toast(`Cannot reach VibeKey: ${e.message}`, true);
   }

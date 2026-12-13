@@ -104,7 +104,16 @@ function openUi(url: string, appMode: boolean): void {
   defaultSpawner(c.file, c.args, {});
 }
 
-export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+/** Answers on `port`: this same VibeKey, or something else (another VibeKey folder included). */
+async function isThisOne(port: number, root: string): Promise<boolean> {
+  const at = await fetch(`http://127.0.0.1:${port}/api/ping`, { signal: AbortSignal.timeout(2000) })
+    .then((r) => r.json() as Promise<{ app?: string; root?: string }>)
+    .catch(() => null);
+  return at?.app === 'vibekey' && at.root === root;
+}
+
+/** `standalone`: started as the packaged program, without a terminal, so it ends when its window is closed. */
+export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv = process.env, opts: { standalone?: boolean } = {}): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -149,27 +158,31 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
       case 'ui': {
         const port = v.port !== undefined ? Number(v.port) : engine.config.port;
         if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid port "${v.port}"`);
-        try {
-          const srv = await startServer({ engine, port });
-          io.out(`VibeKey is running at ${srv.url}  (root: ${engine.paths.root})`);
-          io.out('Press Ctrl+C to stop.');
-          if (!v['no-open']) openUi(srv.url, engine.config.appMode);
-          await new Promise<void>((resolve) => {
-            const stop = () => void srv.close().then(resolve);
-            process.once('SIGINT', stop);
-            process.once('SIGTERM', stop);
-          });
-          return 0;
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e;
-          const base = `http://127.0.0.1:${port}`;
-          const alive = await fetch(`${base}/api/ping`, { signal: AbortSignal.timeout(2000) }).then((r) => r.json() as Promise<{ app?: string }>).catch(() => null);
-          if (alive?.app === 'vibekey') {
+        // Without a terminal nobody could pick another port, so the next free one is taken.
+        const last = opts.standalone && v.port === undefined ? port + 20 : port;
+        for (let p = port; ; p++) {
+          try {
+            let ended = (): void => undefined;
+            const end = new Promise<void>((resolve) => (ended = resolve));
+            const srv = await startServer({ engine, port: p, ...(opts.standalone ? { onIdle: () => ended() } : {}) });
+            io.out(`VibeKey is running at ${srv.url}  (root: ${engine.paths.root})`);
+            if (!opts.standalone) io.out('Press Ctrl+C to stop.');
+            if (!v['no-open']) openUi(srv.url, engine.config.appMode);
+            process.once('SIGINT', ended);
+            process.once('SIGTERM', ended);
+            await end;
+            await srv.close();
+            return 0;
+          } catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e;
+          }
+          if (await isThisOne(p, engine.paths.root)) {
+            const base = `http://127.0.0.1:${p}`;
             io.out(`VibeKey is already running at ${base}`);
             if (!v['no-open']) openUi(base, engine.config.appMode);
             return 0;
           }
-          throw new Error(`Port ${port} is in use by another program. Try \`vibekey ui --port ${port + 1}\`.`);
+          if (p >= last) throw new Error(`Port ${p} is in use by another program. Try \`vibekey ui --port ${p + 1}\`.`);
         }
       }
       case 'list': {

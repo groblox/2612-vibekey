@@ -34,7 +34,14 @@ export interface ServerOptions {
   launchCtx?: Pick<LaunchContext, 'dryRun' | 'spawner'>;
   /** How the speech program is started; replaced in tests. */
   voiceSpawn?: TranscribeOptions['spawnImpl'];
+  /** Called once no window shows the launcher and nothing is being done, or when asked to quit. Absent: run until stopped. */
+  onIdle?: () => void;
+  idleMs?: number;
 }
+
+/** How long an unwatched server waits: for the window to open at first, then for a closed one to come back (a reload). */
+const FIRST_WAIT_MS = 120_000;
+const IDLE_MS = 12_000;
 
 export interface RunningServer {
   server: http.Server;
@@ -91,6 +98,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const jobs = new Map<string, Job>();
   /** The one recording being transcribed: the model uses every core and 1 GB of memory. */
   let listening: { job: Job; stop: AbortController } | undefined;
+  /** Open launcher windows, each holding one connection. */
+  const windows = new Set<http.ServerResponse>();
+  /** A web app served from here may still be open in a browser tab, which nothing tells us about. */
+  let servingApps = false;
   let boundPort = 0;
   const isolated = new Map<string, Promise<IsolatedApp>>();
   const isolatedUrl = async (id: string, appRoot: string): Promise<string> => {
@@ -191,6 +202,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       // So a page opened (or reloaded) during an install can follow it.
       jobs: [...jobs.values()].filter((j) => j.status === 'running' && j.kind !== 'transcribe'),
       root: engine.paths.root,
+      standalone: !!opts.onIdle,
     };
   };
 
@@ -209,7 +221,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (method === 'GET') {
       switch (head) {
         case 'ping':
-          return send(res, 200, { ok: true, app: 'vibekey' });
+          return send(res, 200, { ok: true, app: 'vibekey', root: engine.paths.root });
+        case 'window':
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+          res.write(': open\n\n');
+          windows.add(res);
+          return void res.on('close', () => windows.delete(res));
         case 'state':
           return send(res, 200, state());
         case 'health': {
@@ -254,12 +271,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const results = await engine.checkUpdates({ catalog: body.catalog === true });
         return send(res, 200, { results, checkedAt: engine.lastCheckedAt });
       }
+      case 'quit': {
+        if (!opts.onIdle) throw new HttpError(400, 'VibeKey was started from a terminal; stop it there');
+        const busy = [...jobs.values()].some((j) => j.status === 'running');
+        if (busy && body.force !== true) throw new HttpError(409, 'VibeKey is still working');
+        send(res, 200, { ok: true });
+        return void setTimeout(opts.onIdle, 100);
+      }
       case 'transcribe-stop': {
         if (listening?.job.id === needId()) listening.stop.abort();
         return send(res, 200, { ok: true });
       }
       case 'launch': {
         const plan = await launchApp(engine, needId(), { serverBase: serverBase(), serveIsolated: isolatedUrl, ...opts.launchCtx });
+        if (plan.kind === 'static') servingApps = true;
         return send(res, 200, plan);
       }
       case 'open-folder': {
@@ -327,12 +352,27 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   boundPort = (server.address() as AddressInfo).port;
   const shown = host === 'localhost' ? 'localhost' : '127.0.0.1';
+  let watch: NodeJS.Timeout | undefined;
+  if (opts.onIdle) {
+    const { onIdle, idleMs = IDLE_MS } = opts;
+    let seen = false;
+    let since = Date.now();
+    watch = setInterval(() => {
+      if (windows.size) seen = true;
+      if (windows.size || servingApps || [...jobs.values()].some((j) => j.status === 'running')) since = Date.now();
+      else if (Date.now() - since > (seen ? idleMs : Math.max(idleMs, FIRST_WAIT_MS))) {
+        clearInterval(watch);
+        onIdle();
+      }
+    }, Math.min(2000, idleMs / 4));
+  }
   return {
     server,
     url: `http://${shown}:${boundPort}`,
     port: boundPort,
     host,
     close: async () => {
+      clearInterval(watch);
       listening?.stop.abort();
       for (const app of isolated.values()) await app.then((a) => a.close()).catch(() => undefined);
       await new Promise<void>((resolve) => {

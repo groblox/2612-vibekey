@@ -65,7 +65,7 @@ function rawRequest(opts: http.RequestOptions & { body?: string }): Promise<{ st
 
 describe('API', () => {
   it('serves the launcher UI and a ping', async () => {
-    expect(await get('/api/ping')).toEqual({ ok: true, app: 'vibekey' });
+    expect(await get('/api/ping')).toEqual({ ok: true, app: 'vibekey', root });
     const html = await (await fetch(srv.url)).text();
     expect(html).toContain('<title>VibeKey</title>');
     expect((await fetch(`${srv.url}/app.js`)).headers.get('content-type')).toMatch(/javascript/);

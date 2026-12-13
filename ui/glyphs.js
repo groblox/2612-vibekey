@@ -65,6 +65,7 @@ const ICONS = {
   bin: 'M4.5 7h15M9 7V4h6v3M6.5 7l1 13h9l1-13',
   plus: 'M12 5v14M5 12h14',
   voice: 'M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7',
+  quit: 'M12 3.5v8M7 6.5a7.5 7.5 0 1 0 10 0',
   stop: 'M6.5 6.5h11v11h-11z',
   copy: 'M8.5 8.5H20V20H8.5zM15.5 8.5V4H4v11.5h4.5',
   file: 'M6 3.5h8l4 4v13H6zM14 3.5v4h4',

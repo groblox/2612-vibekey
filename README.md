@@ -1,12 +1,12 @@
 # VibeKey
 
-A **portable launcher and self-updating app collection** for Windows and macOS, inspired by LiberKey. One folder holds the launcher, the programs it installs and your data. It downloads tools from their official releases, keeps them up to date, and can carry a kit of them for when the power or internet is out.
+A **portable launcher and self-updating app collection** for Windows and macOS, inspired by LiberKey. One program, and one folder beside it with the tools it installs and your data. It downloads tools from their official releases, keeps them up to date, and can carry a kit of them for when the power or internet is out.
 
-- **One folder.** Programs, data, catalog and settings all live under it. Copy it to a USB stick or external SSD and take it with you.
+- **One folder.** Programs, data, catalog and settings all live in it. Copy it with VibeKey to a USB stick or external SSD and take it with you.
 - **Windows and macOS.** One drive serves both. Each system downloads its own builds into its own folder and shares your settings and `Data/`.
 - **Updates from the source.** Releases and repositories come from GitHub (and two projects' own sites). New versions are swapped in atomically, with one-step rollback.
 - **Launcher and command line.** A browser-based launcher, and a `vibekey` CLI that does the same things.
-- **Small.** Node.js and TypeScript, one runtime dependency (`yauzl`, for reading zip files), and a UI with no build step.
+- **One file to download.** About 40 MB for Windows, nothing to install.
 
 **Contents:** [Set up](#set-up) · [Get ready for an outage](#get-ready-for-an-outage) · [Using the launcher](#using-the-launcher) · [What's in the catalog](#whats-in-the-catalog) · [Tool guides](#tool-guides) · [Add your own apps](#add-your-own-apps) · [Folders, settings and updates](#folders-settings-and-updates) · [Command line](#command-line) · [Troubleshooting](#troubleshooting) · [Limits](#limits)
 
@@ -14,48 +14,37 @@ Other documents: [HANDOFF.md](HANDOFF.md) (state of the project), [docs/ARCHITEC
 
 ## Set up
 
-### What you need
+VibeKey is one program. Nothing else has to be installed.
 
-- **Windows** 10 or 11 (64-bit), or **macOS** on Apple Silicon or Intel.
-- **Node.js 20.11 or newer**, installed normally or unzipped into the VibeKey folder (see below). Jardin needs 22.18 and the thermal printer tool 22.13.
-- **Internet** for the first build and for installing tools.
-- **git** (optional). Without it, repository packages are downloaded as archives.
-- A **GitHub sign-in** (optional). GitHub allows 60 anonymous requests an hour; run `gh auth login`, or set `GITHUB_TOKEN`, to raise that. Private repositories need it.
+| System | Download | Inside |
+|---|---|---|
+| Windows 10 or 11 (64-bit) | `VibeKey-Windows.zip` | `VibeKey.exe` |
+| macOS 13.5 or newer, Apple or Intel processor | `VibeKey-Mac.zip` | `VibeKey.app` |
 
-### Windows
+They are on the repository's [Releases](https://github.com/groblox/2612-vibekey/releases) page once a version has been released. Until then, take them from **Artifacts** at the bottom of the latest [CI run](https://github.com/groblox/2612-vibekey/actions), or [build them](#development).
 
-```bat
-git clone https://github.com/groblox/2612-vibekey
-cd 2612-vibekey
-VibeKey.cmd
-```
+1. Unzip it and move the program to a folder of its own or a USB drive.
+2. Open it. The launcher appears in its own window (Edge or Chrome if you have one, otherwise a browser tab).
+3. Close the window to stop it. It finishes running installs first. If you opened a web tool from it, VibeKey stays on for that page until you press the power button at the top left.
 
-The first run downloads the packages it needs, builds, and opens the launcher at `http://127.0.0.1:4490` in an app-style Edge or Chrome window. You can also double-click `VibeKey.cmd`. Keep its console window open while you use the launcher; `Ctrl+C` there stops it.
+Everything VibeKey creates goes into one folder beside it, `VibeKeyFiles`. Put both programs on the same drive and they share it: each system installs its own builds and they use the same settings and data.
 
-`VibeKey.cmd` also runs any command, for example `VibeKey.cmd list`.
+**The first time, your computer will warn you**, because the programs are not signed with a paid certificate:
 
-### macOS
-
-```sh
-git clone https://github.com/groblox/2612-vibekey
-cd 2612-vibekey
-./VibeKey.command
-```
-
-Or double-click `VibeKey.command` in Finder. Command-line tools open in Terminal. If you downloaded a ZIP instead of cloning, macOS asks you to allow the script the first time.
+- **Windows:** "Windows protected your PC". Choose **More info**, then **Run anyway**.
+- **macOS:** "Apple could not verify VibeKey". Choose **Done**, then open **System Settings → Privacy & Security** and press **Open Anyway**.
 
 To share one drive between Windows and Mac, format it **exFAT**. Some Mac apps contain symbolic links that exFAT may not hold; if one fails to install, keep the folder on a Mac-formatted disk.
 
-### A folder that needs nothing installed
+### Optional
 
-Unzip a portable Node.js build into the VibeKey folder and the launchers use it first:
+- **git**. Without it, repository packages are downloaded as archives.
+- A **GitHub sign-in**. GitHub allows 60 anonymous requests an hour; run `gh auth login`, or set `GITHUB_TOKEN`, to raise that. Private repositories need it.
+- **Node.js**, only for tools that are Node programs themselves: Jardin needs 22.18 and the thermal printer tool 22.13.
 
-| System | Where | Result |
-|---|---|---|
-| Windows | `Runtime\node\` | `Runtime\node\node.exe` exists |
-| macOS | `Runtime/node-mac/` | `Runtime/node-mac/bin/node` exists |
+### Moving from a source folder
 
-Then run VibeKey once while online, so that `node_modules/` and `dist/` exist in the folder. After that it starts with no internet and nothing installed on the computer.
+If you ran VibeKey with `VibeKey.cmd` or `VibeKey.command`, close it and move `Apps`, `Apps-mac`, `Apps-mac-intel`, `Data`, `Catalog/user` and `config.json` (those that exist) into `VibeKeyFiles`.
 
 ## Get ready for an outage
 
@@ -203,16 +192,16 @@ Both install from their `main` branch and run their setup with `npm`.
 
 **From GitHub:** press **+ Add from GitHub**, paste `owner/repo` or a URL, and press **Inspect**. VibeKey looks at the releases and files, proposes a manifest and warns about guesses. Read it, especially any setup commands, which run on your computer with your permissions. Then save or install. Saved entries go to `Catalog/user/`.
 
-From the command line: `VibeKey.cmd add-github owner/repo --save --install`.
+From the [command line](#command-line): `add-github owner/repo --save --install`.
 
 **By hand:** write a manifest into `Catalog/user/<id>.json`, or add a catalog file of your own as `Catalog/<name>.json`. A local folder can be an app too. See [docs/MANIFESTS.md](docs/MANIFESTS.md).
 
 ## Folders, settings and updates
 
 ```
-VibeKey/
-├─ VibeKey.cmd / VibeKey.command   launchers
-├─ config.json                     settings (created on first run)
+VibeKey.exe / VibeKey.app          the program
+VibeKeyFiles/
+├─ config.json                     settings (created when one changes)
 ├─ Catalog/
 │  ├─ starter.json                 the public tools
 │  ├─ mine.json                    your own tools
@@ -222,13 +211,11 @@ VibeKey/
 │  ├─ .rollback/<id>/              the previous version
 │  └─ .staging/                    scratch space for installs
 ├─ Apps-mac/, Apps-mac-intel/      installed on a Mac
-├─ Data/<id>/                      your data for each app
-│  └─ .vibekey/                    update and GitHub cache
-├─ Runtime/                        optional portable Node.js
-└─ src/, ui/, dist/, node_modules/ the program
+└─ Data/<id>/                      your data for each app
+   └─ .vibekey/                    the launcher's page, update and GitHub cache
 ```
 
-**To back up or move**, copy the whole folder with the launcher closed.
+**To back up or move**, copy the program and `VibeKeyFiles` with the launcher closed.
 
 **Your data.** Tools that accept a data location are pointed at `Data/<id>/`: Kiwix, llama.cpp, calibre, PhotoRec, TestDisk, Jardin and the thermal printer. Updating, rolling back and uninstalling leave `Data/` alone; only `vibekey remove <id> --purge` deletes it. Settings a tool insists on keeping in its own folder (Flow Launcher's `UserData/`) follow it through updates and rollbacks, wait in `Data/<id>/.persist/` after an uninstall, and return with the next install. Other tools keep settings wherever they normally would.
 
@@ -247,7 +234,7 @@ VibeKey/
 
 | Variable | Use |
 |---|---|
-| `VIBEKEY_ROOT` | Use another folder for apps, data and settings. The launchers set this to their own folder, so with them use `--root` instead |
+| `VIBEKEY_ROOT` | Use another folder for apps, data and settings |
 | `GITHUB_TOKEN`, `GH_TOKEN` | GitHub sign-in; read at run time, never saved |
 | `VIBEKEY_NO_GH_TOKEN=1` | Do not ask `gh` for a token |
 | `VIBEKEY_GITHUB_API`, `VIBEKEY_GIT_BASE` | Point at another GitHub server (mainly for tests). The token is sent to the API address you give |
@@ -256,13 +243,13 @@ Launched apps receive `VIBEKEY_ROOT`, `VIBEKEY_APP_DIR` and `VIBEKEY_DATA_DIR`.
 
 ### Updating VibeKey itself
 
-Run `git pull`, then start VibeKey as usual. The launchers notice that the source changed and rebuild first (installing packages if those changed too). If that fails, for example offline, they say so and start the previous build.
+Quit VibeKey and replace the program with the newer one. `VibeKeyFiles` stays as it is.
 
-If you use a separate root (`--root` or `VIBEKEY_ROOT`), its copies of the shipped `Catalog/*.json` are brought up to date when VibeKey starts. A copy you edited is left alone, so put your own entries in `Catalog/user/` or a file of your own.
+The copies of the shipped `Catalog/*.json` are brought up to date when VibeKey starts. A copy you edited is left alone, so put your own entries in `Catalog/user/` or a file of your own.
 
 ## Command line
 
-Use `VibeKey.cmd <command>` on Windows, `./VibeKey.command <command>` on a Mac, or `node dist/cli.js <command>`.
+On a Mac, use `VibeKey.app/Contents/MacOS/VibeKey <command>`. `VibeKey.exe` is a window program, so a Windows terminal shows its output only when it is passed on: `VibeKey.exe list | more`. From source, use `VibeKey.cmd <command>` or `./VibeKey.command <command>`, which have no such limit.
 
 ```
 ui [--port N] [--no-open]                     start the launcher
@@ -286,8 +273,9 @@ health [--json]                               read-only report; exit 1 on proble
 
 | Problem | What to do |
 |---|---|
-| "VibeKey needs Node.js" | Install Node.js, or add a portable one to `Runtime/` |
-| "Port 4490 is in use" | `VibeKey.cmd ui --port 4500`, or set `port` in `config.json` |
+| "Unzip VibeKey first" or "Move VibeKey to a folder of its own" | It was opened inside the zip or in Downloads, where macOS and Windows run a temporary copy. Move it and open it there |
+| The window says the page cannot be reached | VibeKey has stopped. Open it again |
+| "Port 4490 is in use" (from source only) | `VibeKey.cmd ui --port 4500`, or set `port` in `config.json`. The downloaded program takes the next free port by itself |
 | Launching a web tool shows a different program's page | Something else is using its port (8791 Kiwix, 8792 llama.cpp, 8793 Jardin). Close it |
 | "GitHub API rate limit reached" | Run `gh auth login`, or wait an hour |
 | Thermal Printer fails with 404 | The repository is private: `gh auth login` |
@@ -318,12 +306,17 @@ More detail is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Development
 
+VibeKey is Node.js (20.11 or newer) and TypeScript with one runtime dependency, and a page with no build step. `VibeKey.cmd` on Windows and `./VibeKey.command` on macOS build the source when it changed and open the launcher, with `Apps`, `Data` and the rest in the source folder. They use a Node.js unzipped into `Runtime\node\` or `Runtime/node-mac/` before an installed one.
+
 ```sh
+npm install
 npx playwright install chromium   # once, for the UI test
 npm run check                     # typecheck, build, tests
 npm run test:live                 # read-only checks of the starter catalog against the live sources
 npm run test:install              # really install the public tools for this system into a temp folder
 npm run test:install -- kiwix     # only the named tools
+npm run package                   # build the download for this system into release/
+npm run test:package              # use that download in an empty folder
 ```
 
 See [HANDOFF.md](HANDOFF.md) before changing anything.

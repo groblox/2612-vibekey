@@ -228,6 +228,9 @@ code { padding: 1px 5px; border-radius: 3px; background: var(--hi); font: .86em 
 .catalog-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
 .catalog-row input { width: 16px; height: 16px; accent-color: var(--ink); }
 
+.licenses { margin-top: 20px; }
+.closed { padding: 30vh 24px; text-align: center; color: var(--dim); }
+
 .toasts { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: grid; gap: 8px; max-width: min(420px, calc(100vw - 40px)); }
 .toast { padding: 11px 15px; border-radius: 6px; background: var(--btn); color: var(--btn-ink); box-shadow: var(--lift); overflow-wrap: anywhere; white-space: pre-line; }
 .toast.err { background: var(--alert); color: var(--paper); }
