@@ -74,42 +74,65 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     await expect.poll(() => page.locator('.card').count()).toBe(STARTER);
     expect(await page.title()).toBe('VibeKey');
 
+    const categories = () => page.locator('.card').evaluateAll((l) => l.map((c) => (c as HTMLElement).dataset.category));
+
     // ── sidebar: views + all categories, each populated by the starter catalog
     const views = await page.locator('#nav-views button').allInnerTexts();
-    expect(views.map((v) => v.replace(/\s+\d+$/, ''))).toEqual(['Favorites', 'Installed', 'Discover Catalog', 'Power Kit', 'Updates (0)']);
-    const catButtons = await page.locator('#nav-cats button').allInnerTexts();
-    expect(catButtons.map((c) => c.replace(/\s+\d+$/, ''))).toEqual(['All apps', ...CATEGORIES]);
+    expect(views.map((v) => v.replace(/\s+\d+$/, ''))).toEqual(['Favorites', 'Installed', 'Discover', 'Power Kit', 'Updates']);
+    const catButtons = await page.locator('#nav-cats .twig').allInnerTexts();
+    expect(catButtons.map((c) => c.replace(/\s+\d+$/, ''))).toEqual([...CATEGORIES]);
     for (const cat of CATEGORIES) {
       await page.locator(`#nav-cats button[data-cat="${cat}"]`).click();
-      const cats = await page.locator('.card .cat').allInnerTexts();
+      await pw(page.locator(`#nav-cats button[data-cat="${cat}"]`)).toHaveAttribute('aria-expanded', 'true');
+      const cats = await categories();
       expect(cats.length, cat).toBeGreaterThan(0);
       expect(new Set(cats)).toEqual(new Set([cat]));
+      expect(await page.locator('#nav-cats .branch button').count()).toBe(cats.length);
     }
-    await page.locator('#nav-cats button[data-cat="all"]').click();
-    expect(await page.locator('.card').count()).toBe(STARTER);
+    await page.locator(`#nav-cats button[data-cat="${CATEGORIES.at(-1)}"]`).click(); // again: close it
+    await pw(page.locator('.card')).toHaveCount(STARTER);
 
     // ── catalog card content
     const rg = page.locator('.card[data-id="ripgrep"]');
     await pw(rg.locator('h3')).toHaveText('ripgrep');
-    await pw(rg.locator('.cat')).toHaveText('AI & Dev');
-    await pw(rg.getByRole('button', { name: 'Install' })).toBeVisible();
-    expect(await rg.locator('a[data-act="github"]').getAttribute('href')).toBe('https://github.com/BurntSushi/ripgrep');
+    await pw(rg.getByRole('button', { name: 'Install ripgrep' })).toBeVisible();
+
+    // ── its page: facts, links, and Back
+    await rg.locator('h3 button').click();
+    await pw(page.locator('#headline')).toHaveText('ripgrep');
+    await pw(page.locator('#headline')).toBeFocused();
+    await pw(page.locator('#eyebrow')).toContainText('AI & Dev');
+    await pw(page.locator('#grid')).toBeHidden();
+    const link = page.locator('#head-actions a[data-act="website"]');
+    await pw(link).toHaveText('GitHub');
+    expect(await link.getAttribute('href')).toBe('https://github.com/BurntSushi/ripgrep');
+    await page.screenshot({ path: path.join(shots, 'app.png') });
+    await page.reload();
+    await pw(page.locator('#headline')).toHaveText('ripgrep');
+    await page.goBack();
+    await pw(page.locator('.card')).toHaveCount(STARTER);
+    const elsewhere = HERE.find((m) => !('repo' in m) && m.homepage && !m.homepage.includes('github.com'));
+    if (elsewhere) {
+      await page.locator(`.card[data-id="${elsewhere.id}"] h3 button`).click();
+      await pw(link).toHaveText('Website');
+      await page.keyboard.press('Escape');
+      await pw(page.locator('.card')).toHaveCount(STARTER);
+    }
 
     // ── views
     for (const [view, expected] of [['favorites', 0], ['installed', 0], ['updates', 0], ['discover', STARTER]] as const) {
       await page.locator(`#nav-views button[data-view="${view}"]`).click();
-      expect(await page.locator('.card').count(), view).toBe(expected);
+      await pw(page.locator('.card')).toHaveCount(expected);
       if (expected === 0) await pw(page.locator('#empty')).toBeVisible();
     }
 
     // ── instant search with the "/" shortcut
-    await page.locator('body').click({ position: { x: 700, y: 400 } });
     await page.keyboard.press('/');
     await pw(page.locator('#search')).toBeFocused();
     await page.keyboard.type('gitignore'); // only ripgrep's description says it; macOS also lists ripgrep-all
     expect(await page.locator('.card').count()).toBe(1);
     await page.locator('#search').fill('audio');
-    const audio = await page.locator('.card .cat').allInnerTexts();
+    const audio = await categories();
     expect(audio.length).toBeGreaterThanOrEqual(3);
     expect(new Set(audio)).toEqual(new Set(['Audio & Media']));
     await page.locator('#search').fill('zzzz-no-such-app');
@@ -119,7 +142,10 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     expect(await page.locator('.card').count()).toBe(STARTER);
 
     // ── pin → Favorites
-    await page.locator('.card[data-id="fd"] .pin').click();
+    await page.locator('.card[data-id="fd"] .pin').focus();
+    await page.keyboard.press('Enter');
+    await pw(page.locator('.card[data-id="fd"] .pin')).toHaveAttribute('aria-pressed', 'true');
+    await pw(page.locator('.card[data-id="fd"] .pin')).toBeFocused(); // redrawing keeps the keyboard's place
     await pw(page.locator('#nav-views button[data-view="favorites"] .count')).toHaveText('1');
     await page.locator('#nav-views button[data-view="favorites"]').click();
     await pw(page.locator('.card')).toHaveCount(1);
@@ -130,14 +156,14 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     await pw(page.locator('#dlg-health')).toBeVisible();
     await pw(page.locator('#health-body')).toContainText(root);
     await pw(page.locator('#health-body')).toContainText('Self-contained root');
-    expect(await page.locator('#health-body .checks .mark.bad').count()).toBe(0);
+    expect(await page.locator('#health-body .checks .dot.bad').count()).toBe(0);
     expect(await page.locator('#health-export').getAttribute('href')).toBe('/api/export');
     await page.screenshot({ path: path.join(shots, 'health.png') });
     await page.locator('#dlg-health [data-close]').last().click();
     await pw(page.locator('#dlg-health')).not.toBeVisible();
 
     // ── "+ Add from GitHub" modal: inspect → preview → save & install
-    await page.getByRole('button', { name: '+ Add from GitHub' }).click();
+    await page.getByRole('button', { name: 'Add from GitHub' }).click();
     await pw(page.locator('#dlg-add')).toBeVisible();
     await page.locator('#add-input').fill('https://github.com/me/site');
     await page.locator('#add-inspect').click();
@@ -149,10 +175,20 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     manifest.method = 'zipball'; // the manifest is editable; avoid cloning from github.com in a hermetic test
     await page.locator('#add-manifest').fill(JSON.stringify(manifest, null, 2));
     await page.screenshot({ path: path.join(shots, 'add-modal.png') });
+    // Let the install finish before the page hears back, so that its result has to be asked for.
+    await page.route('**/api/add', async (route) => {
+      const response = await route.fetch();
+      await expect.poll(() => fs.existsSync(path.join(root, APPS, 'site', 'index.html'))).toBe(true);
+      await new Promise((r) => setTimeout(r, 300));
+      await route.fulfill({ response });
+    });
     await page.locator('#add-install').click();
     await pw(page.locator('#dlg-add')).not.toBeVisible();
     const site = page.locator('.card[data-id="site"]');
-    await pw(site.getByRole('button', { name: 'Launch' })).toBeVisible({ timeout: 15_000 });
+    const actions = page.locator('#head-actions'); // saving opens the new app's page
+    await pw(page.locator('#headline')).toHaveText('site');
+    await pw(actions.getByRole('button', { name: 'Launch' })).toBeVisible({ timeout: 15_000 });
+    await pw(page.locator('#log')).toContainText('Installed site');
     expect(fs.readFileSync(path.join(root, APPS, 'site', 'index.html'), 'utf8')).toBe('<h1>one</h1>');
 
     // ── Installed view + Launch + Open Folder
@@ -162,7 +198,8 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     await site.getByRole('button', { name: 'Launch' }).click();
     await pw(page.locator('.toast', { hasText: 'Launched site' })).toBeVisible();
     expect(launched.some((l) => l.args.join(' ').includes(`${srv.url}/app/site/index.html`))).toBe(true);
-    await site.getByRole('button', { name: 'Open Folder' }).click();
+    await site.locator('h3 button').click();
+    await actions.getByRole('button', { name: 'Open folder' }).click();
     await expect.poll(() => launched.some((l) => l.args.includes(path.join(root, APPS, 'site')))).toBe(true);
     // the static app is really served by VibeKey
     expect(await (await page.request.get(`${srv.url}/app/site/`)).text()).toBe('<h1>one</h1>');
@@ -171,20 +208,50 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     const repo = mock.repos.get('me/site')!;
     repo.commits!.main = '2'.repeat(40);
     repo.zipballs!['2'.repeat(40)] = makeZip([{ name: 'me-site/' }, { name: 'me-site/index.html', data: '<h1>two</h1>' }]);
-    await page.getByRole('button', { name: 'Check updates' }).click();
-    await pw(page.locator('#nav-views button[data-view="updates"]')).toContainText('Updates (1)', { timeout: 15_000 });
-    await pw(page.locator('#view-title')).toContainText('Updates (1)');
+    await page.locator('#btn-check').click();
+    const updates = page.locator('#nav-views button[data-view="updates"] .count');
+    await pw(updates).toHaveText('1', { timeout: 15_000 });
+    await pw(page.locator('#headline')).toHaveText('1 update ready to install.');
+    await pw(page.locator('#check-word')).toHaveText('1 ready');
     await pw(site.locator('.badge')).toHaveText('Update available');
-    await site.getByRole('button', { name: 'Update' }).click();
-    await pw(page.locator('#nav-views button[data-view="updates"]')).toContainText('Updates (0)', { timeout: 15_000 });
+    await page.getByRole('button', { name: 'Install the update' }).click();
+    await pw(updates).toHaveText('0', { timeout: 15_000 });
+    await pw(page.locator('#headline')).toHaveText('Everything is up to date.');
     expect(fs.readFileSync(path.join(root, APPS, 'site', 'index.html'), 'utf8')).toBe('<h1>two</h1>');
     await page.locator('#nav-views button[data-view="installed"]').click();
     await pw(site.locator('.versions')).toContainText('main@2222222');
-    await site.getByRole('button', { name: 'More' }).click();
-    await pw(page.getByRole('menuitem', { name: 'Roll back to previous' })).toBeEnabled();
     await page.screenshot({ path: path.join(shots, 'installed.png') });
-    await page.getByRole('menuitem', { name: 'Roll back to previous' }).click();
-    await pw(site.locator('.versions')).toContainText('main@1111111');
+    await site.locator('h3 button').click();
+    await actions.getByRole('button', { name: 'Roll back' }).click();
+    await pw(page.locator('.meta')).toContainText('main@1111111');
+
+    // ── an install started elsewhere, or before a reload, is followed here too
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/api/jobs/held', async (route) => {
+      await held;
+      await route.fulfill({ json: { id: 'held', target: 'jq', status: 'done', results: [{ id: 'jq', message: 'Installed jq', warnings: [] }] } });
+    });
+    await page.route('**/api/state', async (route) => {
+      const json = await (await route.fetch()).json();
+      await route.fulfill({ json: { ...json, jobs: [{ id: 'held', kind: 'install', target: 'jq', status: 'running' }] } });
+    }, { times: 1 });
+    await page.reload();
+    await pw(page.locator('#log')).toContainText('Working');
+    await page.locator('#nav-views button[data-view="discover"]').click();
+    await pw(page.locator('.card[data-id="jq"] .bar')).toBeVisible();
+    release();
+    await pw(page.locator('#log')).toContainText('Installed jq');
+    await pw(page.locator('.card .bar')).toHaveCount(0);
+
+    // ── the theme button, remembered
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+    expect(await theme()).toBe('light');
+    await page.locator('#btn-theme').click();
+    expect(await theme()).toBe('dark');
+    await page.reload();
+    expect(await theme()).toBe('dark');
+    await page.locator('#btn-theme').click();
 
     await page.locator('#nav-views button[data-view="discover"]').click();
     await page.screenshot({ path: path.join(shots, 'discover.png') });
@@ -206,24 +273,29 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     await page.locator('#kit-install').click();
     expect(asked[0]).toContain(`Install ${KIT.length} tools?`);
     expect(asked[0]?.includes('several GB')).toBe(KIT.some((m) => m.type === 'github-installer'));
-    await pw(page.locator('.progress')).toHaveCount(0);
+    await pw(page.locator('.bar')).toHaveCount(0);
     await page.locator('[data-view="discover"]').click();
-    await pw(page.locator('#kit')).toBeHidden();
+    await pw(page.locator('#kit-install')).toHaveCount(0);
     await pw(page.locator('.card .offline-note')).toHaveCount(0);
     await page.close();
   });
 
-  it('lists broken and unreadable installs in the health panel', async () => {
+  it('lists broken installs and unreadable catalog entries in the health panel', async () => {
+    const userCatalog = path.join(root, 'Catalog', 'user', 'bad.json');
+    fs.mkdirSync(path.dirname(userCatalog), { recursive: true });
+    fs.writeFileSync(userCatalog, '{ "id": "bad" }');
     fs.mkdirSync(path.join(root, APPS, 'leftover-folder'), { recursive: true });
     const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(srv.url);
-    await pw(page.locator('#health-label')).toHaveText('Portable · needs attention');
+    await pw(page.locator('#health-word')).toHaveText('Needs attention');
+    await pw(page.locator('#health-sub')).toHaveText('1 broken app');
     await page.locator('#btn-health').click();
     await pw(page.locator('#health-body')).toContainText('Broken apps (1)');
     await pw(page.locator('#health-broken li')).toContainText('leftover-folder');
     await pw(page.locator('#health-broken li')).toContainText('.vibekey.json is missing');
+    await pw(page.locator('#health-catalogs li')).toContainText('bad.json');
     await page.screenshot({ path: path.join(shots, 'health-broken.png') });
     await page.setViewportSize({ width: 320, height: 800 }); // long paths and reasons must wrap
     const overflow = await page.locator('#dlg-health').evaluate((d) => d.scrollWidth - d.clientWidth);
@@ -231,18 +303,22 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     expect(errors).toEqual([]);
     await page.close();
     fs.rmSync(path.join(root, APPS, 'leftover-folder'), { recursive: true });
+    fs.rmSync(userCatalog);
   });
 
-  for (const width of [320, 390]) {
-    it(`is usable at phone width ${width}px (no horizontal overflow)`, async () => {
+  for (const width of [320, 390, 800, 1000]) {
+    it(`fits a window ${width}px wide (no horizontal overflow)`, async () => {
       const page = await browser.newPage({ viewport: { width, height: 800 } });
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
       await page.goto(srv.url);
       await expect.poll(() => page.locator('.card').count()).toBeGreaterThan(0);
-      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-      expect(overflow).toBeLessThanOrEqual(0);
-      await page.screenshot({ path: path.join(shots, `mobile-${width}.png`) });
+      const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(await overflow()).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: path.join(shots, `width-${width}.png`) });
+      await page.locator('.card h3 button').first().click();
+      await pw(page.locator('.meta')).toBeVisible();
+      expect(await overflow()).toBeLessThanOrEqual(0);
       expect(errors).toEqual([]);
       await page.close();
     });

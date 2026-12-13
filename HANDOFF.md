@@ -42,6 +42,8 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | calibre from its MSI via `msiexec /a` | Its portable installer rejects paths as long as ours; an administrative install registers nothing |
 | `download` type | Kiwix tools and TestDisk are not on GitHub releases |
 | Personal tools in `mine.json` | One repository is private; CI and the live test skip them |
+| UI looks like Launchpad's Paper skin | The owner's preference. Colours and type come from its `paper.css`; the pictures are drawn once, not animated, to spare the battery |
+| UI not rewritten in Rust (Tauri) | It would show the same HTML. Start-up is 80 ms, and the one stall was a synchronous disk walk, since fixed. It would only save shipping Node |
 | No UI build step, one runtime dependency | Keeps the folder small and easy to repair offline |
 
 ## What has been verified
@@ -72,9 +74,8 @@ Roughly in order of how much they would hurt.
 
 1. **A busy port is mistaken for the app** (`launch.ts`): if anything answers on `openUrl`, that page is opened.
 2. **Pinned downloads age silently.** Nothing reports a newer Kiwix or TestDisk.
-3. The card button for a tool with no repository is labelled **GitHub** and opens its website (`githubUrl` in `ui/app.js`).
-4. The macOS TestDisk and PhotoRec builds are Intel only and will stop working if Rosetta goes away.
-5. `package.json` says MIT but there is no `LICENSE` file.
+3. The macOS TestDisk and PhotoRec builds are Intel only and will stop working if Rosetta goes away.
+4. `package.json` says MIT but there is no `LICENSE` file.
 
 ## Possible next steps
 

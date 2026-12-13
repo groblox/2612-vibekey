@@ -122,7 +122,17 @@ Jobs are held in memory, the newest 100.
 
 ## UI
 
-`ui/index.html`, `app.js`, `style.css`, `theme.js`. No framework and no build step. `app.js` fetches `/api/state` and re-renders. The theme choice is kept in browser storage.
+No framework and no build step.
+
+| File | Purpose |
+|---|---|
+| `index.html`, `style.css` | Three columns and the Paper colours, as custom properties for light and dark |
+| `app.js` | Fetches `/api/state` and redraws; focus is put back on the control that was used. Job progress is painted in place |
+| `glyphs.js` | A line drawing and an emoji per app id, with a fallback per category. A new app works without one |
+| `halftone.js` | Draws those emoji as the dotted picture on a canvas, once per page, size and theme |
+| `theme.js` | Sets light or dark before the first paint. Follows the system until a choice is stored in the browser |
+
+The open list, category or app is in the address (`#/installed`, `#/discover/Network`, `#/app/jq`), so Back and reload work. `/api/state` includes running jobs, so a reloaded page keeps following an install.
 
 ## Tests
 

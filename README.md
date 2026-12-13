@@ -75,25 +75,23 @@ Also keep in mind that a laptop and a small battery or power station go much fur
 
 ## Using the launcher
 
-**Sidebar views:** *Favorites* (starred tools), *Installed*, *Discover Catalog* (everything available on this system), *Power Kit* and *Updates*. Below them are the categories.
+**Left:** the find box (press `/`), five lists and the categories. *Favorites* are the apps you starred, *Installed* is what is in the folder, *Discover* is everything available on this system, then *Power Kit* and *Updates*. Opening a category shows its apps; a filled dot means installed. The button at the top switches between light and dark; until you press it, VibeKey follows the system.
 
-**Top bar:** search (press `/`), the light/dark switch, **Check updates** and **+ Add from GitHub**.
-
-**On each card:**
+**Middle:** the list, with **Install**, **Launch** or **Update** on each card and a star for Favorites. Click a card to open the app's own page:
 
 | Button | What it does |
 |---|---|
 | Install | Download, verify and unpack the latest version |
 | Launch | Start it. Web tools open in your browser; command-line tools open a terminal |
 | Update | Shown when a newer version is available |
-| Open Folder | Show the installed files |
-| More → Roll back | Return to the previous version |
-| More → Uninstall | Remove the program and keep `Data/<id>/` |
-| ★ | Add to Favorites |
+| Open folder | Show the installed files |
+| GitHub / Website | The project's page |
+| Roll back | Return to the previous version, when there is one |
+| Uninstall | Remove the program and keep `Data/<id>/` |
 
-**Check updates** looks at the whole catalog. Nothing updates by itself.
+**Discover** also has **Add from GitHub**. **Installed** and **Updates** have **Check for updates** and, when something is out of date, **Update all**. Nothing updates by itself.
 
-**Portable health** (bottom of the sidebar) shows disk use, lists broken installs, turns catalogs on and off, and exports your profile (favorites, catalog choices and your own added apps).
+**Right** (below the list in a narrow window): **Status** and what VibeKey did since you opened the page. Click **Portable folder** to see disk use and broken installs, turn catalogs on and off, and export your profile (favorites, catalog choices and your own added apps).
 
 ## What's in the catalog
 
