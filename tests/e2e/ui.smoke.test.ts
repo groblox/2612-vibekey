@@ -101,7 +101,7 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     await page.locator('body').click({ position: { x: 700, y: 400 } });
     await page.keyboard.press('/');
     await pw(page.locator('#search')).toBeFocused();
-    await page.keyboard.type('ripgrep');
+    await page.keyboard.type('gitignore'); // only ripgrep's description says it; macOS also lists ripgrep-all
     expect(await page.locator('.card').count()).toBe(1);
     await page.locator('#search').fill('audio');
     const audio = await page.locator('.card .cat').allInnerTexts();

@@ -89,7 +89,7 @@ describe('API', () => {
     const done = await waitJob(job.id);
     expect(done).toMatchObject({ status: 'done', results: [{ action: 'install', version: 'v1' }] });
     const s = await get('/api/state');
-    expect(s.apps[0].installed).toMatchObject({ version: 'v1', method: 'release', path: 'Apps/tool' });
+    expect(s.apps[0].installed).toMatchObject({ version: 'v1', method: 'release', path: `${APPS}/tool` });
     expect(fs.readFileSync(path.join(root, APPS, 'tool', 'tool.exe'), 'utf8')).toBe('EXE-v1');
   });
 

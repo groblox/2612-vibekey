@@ -107,7 +107,9 @@ function checkLinks(items: PlannedEntry<unknown>[]): void {
 
 /** Every symlink under `dir` must resolve (through any chain of links) to something inside `dir`. */
 export function assertLinksInside(dir: string): void {
-  const base = fs.realpathSync(dir);
+  // `.native` follows links the way the OS will. The JS `realpathSync` collapses `..` textually first,
+  // which lets a chain of links pass the check while really leading outside.
+  const base = fs.realpathSync.native(dir);
   const walk = (d: string): void => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const full = path.join(d, e.name);
@@ -115,7 +117,7 @@ export function assertLinksInside(dir: string): void {
       if (!e.isSymbolicLink()) continue;
       let real: string;
       try {
-        real = fs.realpathSync(full);
+        real = fs.realpathSync.native(full);
       } catch {
         throw new ArchiveError(`symbolic link "${path.relative(dir, full)}" is broken`);
       }

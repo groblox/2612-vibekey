@@ -151,7 +151,7 @@ export async function guardedMove(o: GuardOptions, action: 'update' | 'roll back
       ...(untracked.length ? [`Local files that would be overwritten:${fileList(untracked)}`] : []),
     ].join('\n');
     throw new Error(
-      `Refusing to ${action}: it could destroy your local changes in Apps/${path.basename(dir)}/. Nothing was changed.\n${why}\n` +
+      `Refusing to ${action}: it could destroy your local changes in ${path.basename(path.dirname(dir))}/${path.basename(dir)}/. Nothing was changed.\n${why}\n` +
         'Save those files somewhere else and restore the originals (or list them under "persist" in the manifest), then try again.',
     );
   }

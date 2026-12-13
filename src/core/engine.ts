@@ -862,7 +862,7 @@ export class Engine {
         label: 'No external folder references',
         detail: external.length ? `References outside the root won't travel with it: ${external.join(', ')}` : 'Nothing points outside the root',
       },
-      { id: 'registry', ok: true, label: 'No registry or system-folder writes by VibeKey', detail: 'State lives in config.json, Apps/, Data/ and Catalog/ only' },
+      { id: 'registry', ok: true, label: 'No registry or system-folder writes by VibeKey', detail: `State lives in config.json, ${path.basename(this.paths.apps)}/, Data/ and Catalog/ only` },
       {
         id: 'token',
         ok: true,

@@ -47,8 +47,8 @@ export function serveStatic(res: http.ServerResponse, baseDir: string, rel: stri
   if (fs.existsSync(target) && fs.statSync(target).isDirectory()) target = path.join(target, 'index.html');
   if (!fs.existsSync(target) || !fs.statSync(target).isFile()) throw new HttpError(404, 'Not found');
   // Refuse symlink/junction escapes from an app folder.
-  const real = fs.realpathSync(target);
-  if (!isInside(fs.realpathSync(baseDir), real)) throw new HttpError(403, 'Forbidden');
+  const real = fs.realpathSync.native(target);
+  if (!isInside(fs.realpathSync.native(baseDir), real)) throw new HttpError(403, 'Forbidden');
   const ext = path.extname(target).toLowerCase();
   res.writeHead(200, { 'content-type': MIME[ext] ?? 'application/octet-stream', 'content-length': fs.statSync(target).size, 'x-content-type-options': 'nosniff', ...headers });
   fs.createReadStream(target).pipe(res);
