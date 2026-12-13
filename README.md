@@ -218,7 +218,7 @@ VibeKey/
 
 **To back up or move**, copy the whole folder with the launcher closed.
 
-**Your data.** Tools that accept a data location are pointed at `Data/<id>/`: Kiwix, llama.cpp, calibre, PhotoRec, TestDisk, Jardin and the thermal printer. Updating, rolling back and uninstalling leave `Data/` alone; only `vibekey remove <id> --purge` deletes it. Other tools keep settings wherever they normally would.
+**Your data.** Tools that accept a data location are pointed at `Data/<id>/`: Kiwix, llama.cpp, calibre, PhotoRec, TestDisk, Jardin and the thermal printer. Updating, rolling back and uninstalling leave `Data/` alone; only `vibekey remove <id> --purge` deletes it. Settings a tool insists on keeping in its own folder (Flow Launcher's `UserData/`) follow it through updates and rollbacks, wait in `Data/<id>/.persist/` after an uninstall, and return with the next install. Other tools keep settings wherever they normally would.
 
 ### `config.json`
 
@@ -244,13 +244,9 @@ Launched apps receive `VIBEKEY_ROOT`, `VIBEKEY_APP_DIR` and `VIBEKEY_DATA_DIR`.
 
 ### Updating VibeKey itself
 
-```sh
-git pull
-npm install
-npm run build
-```
+Run `git pull`, then start VibeKey as usual. The launchers notice that the source changed and rebuild first (installing packages if those changed too). If that fails, for example offline, they say so and start the previous build.
 
-The launchers only build when `dist/` is missing, so **without `npm run build` you keep running the old version**. If you use a separate `VIBEKEY_ROOT`, its `Catalog/` files are copied only when missing: copy the new `Catalog/*.json` there yourself.
+If you use a separate root (`--root` or `VIBEKEY_ROOT`), its copies of the shipped `Catalog/*.json` are brought up to date when VibeKey starts. A copy you edited is left alone, so put your own entries in `Catalog/user/` or a file of your own.
 
 ## Command line
 
@@ -282,18 +278,17 @@ health [--json]                               read-only report; exit 1 on proble
 | Launching a web tool shows a different program's page | Something else is using its port (8791 Kiwix, 8792 llama.cpp, 8793 Jardin). Close it |
 | "GitHub API rate limit reached" | Run `gh auth login`, or wait an hour |
 | Thermal Printer fails with 404 | The repository is private: `gh auth login` |
-| Install, update or uninstall fails with "permission denied" or "is the app still running?" | Close the app **and its terminal window**, then retry |
+| "… is still in use" or "is the app still running?" | Close the app **and its terminal window**, then retry. Nothing was changed |
+| "The download stopped: nothing arrived for 60 seconds" | The connection dropped. Try again; slow but steady downloads are not cut off |
 | Kiwix says "Nothing to open yet" | Put `.zim` files in `Data/kiwix/` |
 | llama.cpp says "No models yet" | Put `.gguf` files in `Data/llama-cpp/` and relaunch |
 | A card shows "Unresolved" | Its source could not be reached or its download name changed. Run `check-updates <id>` for the reason |
-| Changes are missing after `git pull` | `npm run build` |
 
 Install warnings are recorded in `Apps/<id>/.vibekey.json`. `health` lists broken installs.
 
 ## Limits
 
 - **"Portable" means VibeKey and its own files.** VibeKey writes nothing to the Windows Registry or system folders, but it cannot control what every program does. Arduino IDE keeps board packages in your user profile, some tools use the system temp folder, Mac apps may use `~/Library`, and chat history from web tools stays in your browser. Only some tools have been checked.
-- **Uninstalling removes files listed under `persist`.** These survive updates but not uninstall. Today that affects Flow Launcher's `UserData/`; copy it first.
 - **Kiwix, PhotoRec and TestDisk are pinned versions.** They change only when the catalog is edited.
 - **It is not a sandbox.** Setup steps and installed programs run with your permissions.
 - **macOS has had less testing** than Windows: automated installs only, no hands-on use.

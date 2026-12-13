@@ -65,6 +65,8 @@ export interface GithubOptions {
   /** Disable the `gh auth token` fallback (tests, locked-down machines). */
   noGhFallback?: boolean;
   cacheFile?: string;
+  /** Give up on a download after this long without a single byte (ms). */
+  stallMs?: number;
   fetchImpl?: typeof fetch;
   env?: NodeJS.ProcessEnv;
 }
@@ -82,6 +84,8 @@ export class GithubClient {
   private readonly env: NodeJS.ProcessEnv;
   private cache = new Map<string, CacheEntry>();
   private tokenPromise?: Promise<string | undefined>;
+  private inFlight = 0;
+  private cacheDirty = false;
   stats = { requests: 0, notModified: 0 };
   rate: RateInfo = { authenticated: false };
 
@@ -106,7 +110,7 @@ export class GithubClient {
     if (!this.opts.cacheFile) return;
     try {
       fs.mkdirSync(path.dirname(this.opts.cacheFile), { recursive: true });
-      const tmp = `${this.opts.cacheFile}.tmp`;
+      const tmp = `${this.opts.cacheFile}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.cache)));
       fs.renameSync(tmp, this.opts.cacheFile);
     } catch {
@@ -173,6 +177,19 @@ export class GithubClient {
 
   /** GET JSON with ETag revalidation. 304 responses are served from cache (free against the rate limit). */
   async getJson<T>(apiPath: string): Promise<T> {
+    this.inFlight++;
+    try {
+      return await this.fetchJson<T>(apiPath);
+    } finally {
+      // The whole cache is one file: write it once when a burst of requests is over, not after each.
+      if (--this.inFlight === 0 && this.cacheDirty) {
+        this.cacheDirty = false;
+        this.saveCache();
+      }
+    }
+  }
+
+  private async fetchJson<T>(apiPath: string): Promise<T> {
     const url = apiPath.startsWith('http') ? apiPath : `${this.apiBase}${apiPath}`;
     const cached = this.cache.get(url);
     const headers = await this.headers(url, {
@@ -193,7 +210,7 @@ export class GithubClient {
     const etag = res.headers.get('etag');
     if (etag && text.length < MAX_CACHED_BYTES) {
       this.cache.set(url, { etag, body });
-      this.saveCache();
+      this.cacheDirty = true;
     }
     return body;
   }
@@ -256,7 +273,28 @@ export class GithubClient {
     opts: { onProgress?: (received: number, total?: number) => void; signal?: AbortSignal; accept?: string } = {},
   ): Promise<{ size: number; sha256: string }> {
     const headers = await this.headers(url, { accept: opts.accept ?? '*/*' });
-    const res = await this.fetchImpl(url, { headers, redirect: 'follow', signal: opts.signal ?? AbortSignal.timeout(30 * 60_000) });
+    // No limit on the whole transfer: a large file on a slow line is fine as long as data keeps coming.
+    const stallMs = this.opts.stallMs ?? 60_000;
+    const stalled = new AbortController();
+    const timer = setTimeout(() => stalled.abort(new Error(`The download stopped: nothing arrived for ${Math.round(stallMs / 1000)} seconds. Check the connection and try again.`)), stallMs);
+    try {
+      return await this.receive(url, dest, headers, opts, opts.signal ? AbortSignal.any([opts.signal, stalled.signal]) : stalled.signal, () => timer.refresh());
+    } catch (e) {
+      throw stalled.signal.aborted ? stalled.signal.reason : e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async receive(
+    url: string,
+    dest: string,
+    headers: Record<string, string>,
+    opts: { onProgress?: (received: number, total?: number) => void },
+    signal: AbortSignal,
+    onData: () => void,
+  ): Promise<{ size: number; sha256: string }> {
+    const res = await this.fetchImpl(url, { headers, redirect: 'follow', signal });
     if (!res.ok || !res.body) throw await this.errorFor(res, url);
     const total = Number(res.headers.get('content-length')) || undefined;
     const hash = createHash('sha256');
@@ -265,12 +303,13 @@ export class GithubClient {
       transform(chunk: Buffer, _enc, cb) {
         hash.update(chunk);
         received += chunk.length;
+        onData();
         opts.onProgress?.(received, total);
         cb(null, chunk);
       },
     });
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    await pipeline(Readable.fromWeb(res.body as never), meter, fs.createWriteStream(dest));
+    await pipeline(Readable.fromWeb(res.body as never), meter, fs.createWriteStream(dest), { signal });
     return { size: received, sha256: hash.digest('hex') };
   }
 }

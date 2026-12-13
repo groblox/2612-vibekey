@@ -16,11 +16,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if not exist "%~dp0dist\cli.js" (
-  echo First run: building VibeKey...
-  if not exist "%~dp0node_modules" call npm install --no-audit --no-fund || goto :fail
-  call npm run build --silent || goto :fail
-)
+node "%~dp0scripts\ensure-build.mjs" || goto :fail
 
 if "%~1"=="" (
   node "%~dp0dist\cli.js" ui
@@ -30,6 +26,5 @@ if "%~1"=="" (
 exit /b %errorlevel%
 
 :fail
-echo Build failed. See the messages above.
 pause
 exit /b 1

@@ -22,7 +22,7 @@ The examples below are annotated with comments. Real files are plain JSON, witho
 | `license` | | Short SPDX-style text |
 | `tags` | | Searchable. `power-kit` puts the app in Power Kit |
 | `offlineNote` | | What it still needs before working offline; shown in Power Kit. Up to 300 characters |
-| `persist` | | Paths inside the app folder that survive updates (not uninstall) |
+| `persist` | | Paths inside the app folder that survive updates, rollbacks and a reinstall |
 | `env` | | Extra variables for setup and launch |
 | `platforms` | | Per-OS overrides; see below |
 

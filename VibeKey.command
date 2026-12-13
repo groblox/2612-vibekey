@@ -15,12 +15,7 @@ fail() {
 
 command -v node >/dev/null 2>&1 || fail "VibeKey needs Node.js 20 or newer. Install it from https://nodejs.org, or unzip the macOS build into $PWD/Runtime/node-mac/"
 
-if [ ! -f dist/cli.js ]; then
-  echo "First run: building VibeKey..."
-  [ -f node_modules/typescript/bin/tsc ] || npm install --no-audit --no-fund || fail "npm install failed (the first run needs internet)."
-  # Call tsc through node: a drive set up on Windows has no macOS shims in node_modules/.bin.
-  node node_modules/typescript/bin/tsc -p tsconfig.build.json || fail "Build failed. See the messages above."
-fi
+node scripts/ensure-build.mjs || fail "VibeKey could not be built. See the messages above."
 
 if [ $# -eq 0 ]; then
   exec node dist/cli.js ui

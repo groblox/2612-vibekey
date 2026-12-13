@@ -85,7 +85,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const startJob = (kind: Job['kind'], target: string, run: (onProgress: (p: Progress) => void) => Promise<OperationResult[]>): Job => {
     const job: Job = { id: randomBytes(6).toString('hex'), kind, target, status: 'running', startedAt: new Date().toISOString() };
     jobs.set(job.id, job);
-    if (jobs.size > 100) jobs.delete(jobs.keys().next().value as string);
+    if (jobs.size > 100) {
+      const finished = [...jobs.values()].find((j) => j.status !== 'running');
+      if (finished) jobs.delete(finished.id);
+    }
     run((p) => {
       job.progress = p;
     })
@@ -148,7 +151,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case 'state':
           return send(res, 200, state());
         case 'health':
-          return send(res, 200, engine.health());
+          return send(res, 200, await engine.health({ fresh: url.searchParams.has('fresh') }));
         case 'export':
           return send(res, 200, engine.exportProfile(), {
             'content-disposition': `attachment; filename="vibekey-profile-${new Date().toISOString().slice(0, 10)}.json"`,

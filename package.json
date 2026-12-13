@@ -12,7 +12,7 @@
     "node": ">=20.11"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/ensure-build.mjs --stamp",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "npm run build --silent && node dist/cli.js ui",
     "cli": "node dist/cli.js",

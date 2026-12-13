@@ -66,7 +66,7 @@ describe('per-platform manifests', () => {
     const bin = path.join(root, 'Apps-mac', 'tool', 'tool');
     expect(fs.readFileSync(bin, 'utf8')).toBe('#!/bin/sh\n');
     if (posix) expect(fs.statSync(bin).mode & 0o111).not.toBe(0);
-    expect(engine.health().healthy).toBe(true);
+    expect((await engine.health()).healthy).toBe(true);
     // Windows sees the same drive with nothing installed yet.
     expect(makeEngine(root, mock, { platform: 'win32', arch: 'x64' }).getInstalled('tool')).toBeNull();
 
@@ -83,7 +83,7 @@ describe('per-platform manifests', () => {
     const root = makeRoot([manifest]);
     const engine = makeEngine(root, mock, { platform: 'darwin', arch: 'arm64' });
     expect((await engine.install('tool')).warnings.join(' ')).not.toMatch(/not found/);
-    expect(engine.health().healthy).toBe(true);
+    expect((await engine.health()).healthy).toBe(true);
     const calls: string[][] = [];
     await launchApp(engine, 'tool', { spawner: (file, args) => void calls.push([file, ...args]) });
     expect(calls).toEqual([['open', '-n', path.join(root, 'Apps-mac', 'tool', 'My Tool.app')]]);
