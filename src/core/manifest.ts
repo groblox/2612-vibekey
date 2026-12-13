@@ -13,7 +13,7 @@ export const CATEGORIES = [
 export type Category = (typeof CATEGORIES)[number];
 
 export type LaunchSpec =
-  | { kind: 'exe'; path: string; args?: string[]; console?: boolean }
+  | { kind: 'exe'; path: string; args?: string[]; openUrl?: string; console?: boolean }
   | { kind: 'command'; command: string; args?: string[]; openUrl?: string; console?: boolean }
   /** `isolated` serves the app on its own localhost port, so it keeps browser storage and USB/Bluetooth access. */
   | { kind: 'static'; path: string; isolated?: boolean }
@@ -30,6 +30,8 @@ interface BaseManifest {
   /** Relative paths inside the app folder that must survive updates (copied old -> new). */
   persist?: string[];
   launch?: LaunchSpec;
+  /** What this tool still needs (downloads, sign-ins, data) before it works with no internet. */
+  offlineNote?: string;
   /**
    * Per-OS overrides of the fields above. When present it is authoritative: the package is only offered
    * on the platforms listed (an empty object means "the fields above work here as they are").
@@ -39,7 +41,7 @@ interface BaseManifest {
 
 export const PLATFORM_KEYS = ['win32', 'darwin', 'darwin-arm64', 'darwin-x64'] as const;
 export type PlatformKey = (typeof PLATFORM_KEYS)[number];
-const VARIANT_FIELDS = ['repo', 'asset', 'launch', 'persist', 'setup', 'sha256', 'stripTopLevel', 'gunzip'] as const;
+const VARIANT_FIELDS = ['repo', 'asset', 'launch', 'persist', 'setup', 'sha256', 'stripTopLevel', 'gunzip', 'offlineNote', 'script', 'env', 'runtime', 'venv'] as const;
 export type PlatformVariant = Partial<Record<(typeof VARIANT_FIELDS)[number], unknown>>;
 
 export interface GithubReleaseManifest extends BaseManifest {
@@ -67,13 +69,30 @@ export interface GithubRepoManifest extends BaseManifest {
   setup?: SetupStep[];
 }
 
+/**
+ * A vendor's own install script, run contained: its profile, temp and cache folders and everything it
+ * installs live in `Data/<id>/home*`, which persists across updates. `launch` is relative to that home.
+ */
+export interface GithubInstallerManifest extends BaseManifest {
+  type: 'github-installer';
+  repo: string;
+  /** Path of the install script in the repository, fetched at the latest release tag. */
+  script: string;
+  /** Extra variables for install and launch; `{home}`, `{data}` and `{root}` are expanded. */
+  env?: Record<string, string>;
+  /** Folders under the home that only hold reinstallable software; uninstall deletes these and keeps the rest. */
+  runtime?: string[];
+  /** Python venv under the home, re-pointed after the portable folder moves. */
+  venv?: string;
+}
+
 export interface LocalAppManifest extends BaseManifest {
   type: 'local-app';
   source: { path: string } | { url: string };
   mode?: 'reference' | 'copy';
 }
 
-export type PackageManifest = GithubReleaseManifest | GithubRepoManifest | LocalAppManifest;
+export type PackageManifest = GithubReleaseManifest | GithubRepoManifest | GithubInstallerManifest | LocalAppManifest;
 
 export interface ValidationResult {
   ok: boolean;
@@ -121,6 +140,29 @@ function checkArgs(args: string[] | undefined, label: string, errors: string[]):
   for (const a of args ?? []) if (UNSAFE_ARG.test(a)) errors.push(`${label}: argument contains unsafe character (" % newline backtick)`);
 }
 
+function localUrl(v: unknown, errors: string[]): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v === 'string' && isLocalhostUrl(v)) return v;
+  errors.push('launch.openUrl: must be a localhost http(s) URL');
+  return undefined;
+}
+
+/** Variables a manifest may not set: they decide where a contained tool reads, writes and finds programs. */
+const RESERVED_ENV = /^(PATH|PATHEXT|COMSPEC|SYSTEMROOT|WINDIR|HOME|HOMEDRIVE|HOMEPATH|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|VIBEKEY_.*|LD_.*|DYLD_.*)$/;
+
+function validateEnv(v: unknown, errors: string[]): Record<string, string> | undefined {
+  if (v === undefined) return undefined;
+  if (!isObj(v) || Object.keys(v).length > 32) {
+    errors.push('env: must be an object of at most 32 variables');
+    return undefined;
+  }
+  for (const [key, value] of Object.entries(v)) {
+    if (!/^[A-Z][A-Z0-9_]*$/.test(key) || RESERVED_ENV.test(key)) errors.push(`env.${key}: not a variable a manifest may set`);
+    else if (typeof value !== 'string' || /[\r\n\0]/.test(value)) errors.push(`env.${key}: must be a single-line string`);
+  }
+  return v as Record<string, string>;
+}
+
 function validateLaunch(v: unknown, errors: string[]): LaunchSpec | undefined {
   if (v === undefined) return undefined;
   if (!isObj(v)) {
@@ -143,18 +185,15 @@ function validateLaunch(v: unknown, errors: string[]): LaunchSpec | undefined {
       const p = relCheck(v.path, 'launch.path');
       if (!p) return undefined;
       if (v.console !== undefined && typeof v.console !== 'boolean') errors.push('launch.console: must be boolean');
-      return { kind: 'exe', path: p, ...(args ? { args } : {}), ...(v.console === true ? { console: true } : {}) };
+      const openUrl = localUrl(v.openUrl, errors);
+      return { kind: 'exe', path: p, ...(args ? { args } : {}), ...(openUrl ? { openUrl } : {}), ...(v.console === true ? { console: true } : {}) };
     }
     case 'command': {
       if (typeof v.command !== 'string' || !BARE_COMMAND.test(v.command)) {
         errors.push('launch.command: must be a bare command name (no paths, spaces or shell characters)');
         return undefined;
       }
-      let openUrl: string | undefined;
-      if (v.openUrl !== undefined) {
-        if (typeof v.openUrl !== 'string' || !isLocalhostUrl(v.openUrl)) errors.push('launch.openUrl: must be a localhost http(s) URL');
-        else openUrl = v.openUrl;
-      }
+      const openUrl = localUrl(v.openUrl, errors);
       if (v.console !== undefined && typeof v.console !== 'boolean') errors.push('launch.console: must be boolean');
       return { kind: 'command', command: v.command, ...(args ? { args } : {}), ...(openUrl ? { openUrl } : {}), ...(v.console === true ? { console: true } : {}) };
     }
@@ -242,6 +281,7 @@ export function validateManifest(input: unknown): ValidationResult {
     })
     .filter(Boolean);
   const launch = validateLaunch(input.launch, errors);
+  if (input.offlineNote !== undefined && (typeof input.offlineNote !== 'string' || input.offlineNote.length > 300)) errors.push('offlineNote: must be a string of at most 300 chars');
   const platforms = validatePlatforms(input, errors);
 
   const base = {
@@ -254,6 +294,7 @@ export function validateManifest(input: unknown): ValidationResult {
     ...(tags ? { tags } : {}),
     ...(persist?.length ? { persist } : {}),
     ...(launch ? { launch } : {}),
+    ...(typeof input.offlineNote === 'string' ? { offlineNote: input.offlineNote } : {}),
     ...(platforms ? { platforms } : {}),
   };
 
@@ -334,6 +375,34 @@ export function validateManifest(input: unknown): ValidationResult {
       };
       break;
     }
+    case 'github-installer': {
+      const repo = input.repo;
+      if (typeof repo !== 'string' || !REPO_RE.test(repo)) errors.push('repo: must look like owner/name');
+      const safe = (value: unknown, label: string): string => {
+        try {
+          return assertRelativeSafe(value, label);
+        } catch (e) {
+          errors.push((e as Error).message);
+          return '';
+        }
+      };
+      const script = safe(input.script, 'script');
+      if (script && !/\.(ps1|sh)$/i.test(script)) errors.push('script: must be a .ps1 or .sh file');
+      const env = validateEnv(input.env, errors);
+      const runtime = strArray(input.runtime, 'runtime', errors, 32)?.map((r) => safe(r, 'runtime'));
+      const venv = input.venv === undefined ? undefined : safe(input.venv, 'venv');
+      if (launch?.kind !== 'exe') errors.push('launch: github-installer packages need an exe launch');
+      manifest = {
+        ...base,
+        type: 'github-installer',
+        repo: repo as string,
+        script,
+        ...(env ? { env } : {}),
+        ...(runtime?.length ? { runtime } : {}),
+        ...(venv ? { venv } : {}),
+      };
+      break;
+    }
     case 'local-app': {
       const src = input.source;
       let source: LocalAppManifest['source'] | undefined;
@@ -361,7 +430,7 @@ export function validateManifest(input: unknown): ValidationResult {
       break;
     }
     default:
-      errors.push('type: must be github-release | github-repo | local-app');
+      errors.push('type: must be github-release | github-repo | github-installer | local-app');
   }
 
   if (errors.length > 0 || !manifest) return { ok: false, errors };

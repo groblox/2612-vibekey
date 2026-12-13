@@ -46,12 +46,12 @@ Format a shared drive as **exFAT** so both systems can write to it. Some Mac app
 
 ## Power-outage kit
 
-Install these **while you still have internet and power** — on each OS you plan to use.
+Install these **while you still have internet and power** — on each OS you plan to use. Open **Power Kit** in the launcher's sidebar to install them all with one button and see what each still needs before it works offline.
 
 | Need | Tools |
 |---|---|
 | Search a pile of PDFs | dnGrep (Windows) · ripgrep-all (macOS) |
-| Local AI | Unsloth Desktop |
+| Local AI | Unsloth Studio |
 | Network | Trippy, gping, Angry IP Scanner |
 | Microcontrollers | Arduino IDE, esptool |
 | Off-grid radio | Meshtastic Web, MeshCore Open, MeshCore CLI |
@@ -59,11 +59,30 @@ Install these **while you still have internet and power** — on each OS you pla
 Some need one more step before they work offline:
 
 - **ripgrep-all** reads PDFs with `pdftotext`: `brew install poppler`.
-- **Unsloth** downloads its engine and models on first use. On Windows its download is a normal installer, so it lives on that PC rather than the drive. The macOS app needs Apple Silicon.
+- **Unsloth Studio** needs a model downloaded before it is useful offline. See below.
 - **Arduino IDE** stores board packages and libraries in your user folder, not on the drive.
 - **MeshCore CLI** (and GPStitch) need [`uv`](https://docs.astral.sh/uv/); launch once so it can fetch Python packages.
 - **Angry IP Scanner** on Windows needs Java.
 - **Meshtastic Web** needs Chrome or Edge for USB and Bluetooth.
+
+### Unsloth, contained
+
+VibeKey runs Unsloth's official installer for the latest release, with everything the installer and Studio would normally put in your user profile redirected into the VibeKey folder:
+
+| What | Where |
+|---|---|
+| Python, PyTorch, llama.cpp, caches, chats, outputs | `Data/unsloth/home/` (`home-mac/` on a Mac) |
+| Downloaded models | `Data/unsloth/huggingface/` |
+| Studio projects | `Data/unsloth/documents/` |
+| Install log | `Data/unsloth/install.log` |
+
+- It takes about 7 GB, so have 10 GB free, plus room for models. Studio opens at `http://127.0.0.1:8898` with a terminal window; close that window to stop it.
+- An Unsloth you already have on the computer is not read or changed. Your own `HF_HOME` and `UNSLOTH_*` settings are ignored; add an existing model folder inside Studio if you want it.
+- Programs installed under your user profile (including `winget`) are hidden from the installer, so it brings its own `uv` and Python. It will not install anything onto the computer; if Windows lacks the Visual C++ runtime it tells you instead.
+- On Windows the installer can record a few per-user registry values (`TORCHINDUCTOR_CACHE_DIR`, `CUDA_PATH`, `HKCU\Software\Unsloth`). VibeKey puts them back as they were afterwards.
+- The install is tied to the computer's GPU type. On a machine with a different GPU, choose **Update** (after an uninstall and install if the release has not changed).
+- Uninstall deletes the software and keeps your chats, projects and models.
+- If you sign in to Hugging Face inside Studio, the token is saved on the drive.
 
 ## Folder layout
 
@@ -109,7 +128,7 @@ Global: `--root <dir>`. Exit codes: `0` ok, `1` failure (including unresolved en
 
 ## Package manifests
 
-Three portable package types (validated by `src/core/manifest.ts`; see `Catalog/*.json` for real examples):
+Four portable package types (validated by `src/core/manifest.ts`; see `Catalog/*.json` for real examples):
 
 ```jsonc
 // github-release: latest release -> matching asset -> Apps/<id>/
@@ -122,6 +141,12 @@ Three portable package types (validated by `src/core/manifest.ts`; see `Catalog/
 { "id": "site", "type": "github-repo", "repo": "me/site", "track": "branch", "method": "auto",   // auto = git if available, else zipball
   "setup": [{ "command": "npm", "args": ["install"] }],
   "launch": { "kind": "command", "command": "npm", "args": ["run", "dev"], "openUrl": "http://localhost:5173" } }
+
+// github-installer: run a vendor's install script contained, into Data/<id>/home (see "Unsloth, contained")
+{ "id": "tool", "type": "github-installer", "repo": "me/tool", "script": "install.ps1",      // .ps1 or .sh, fetched at the latest release tag
+  "env": { "TOOL_HOME": "{home}" },                                                          // {home} {data} {root}
+  "runtime": ["venv"],                                                                        // deleted on uninstall; the rest of home is kept
+  "launch": { "kind": "exe", "path": "venv/Scripts/python.exe", "openUrl": "http://127.0.0.1:8000" } }  // relative to home
 
 // local-app: wrap a folder you already have ("copy" travels with the drive; "reference" runs the live folder)
 { "id": "woodland-rts", "type": "local-app", "mode": "copy", "source": { "path": "../2611-woodland-rts/dist" },
@@ -153,7 +178,7 @@ Launch kinds: `exe` (glob resolved inside the app folder; `console: true` opens 
 - Archives are fully validated **before** anything is written: `..`, absolute paths, drive letters, NTFS streams, reserved device names, symlinks (on macOS, relative links that stay inside the app are allowed), duplicate names, entry-count and size limits all reject the whole archive (Zip Slip).
 - Manifest paths must be relative and cannot escape the app folder; `command`/`setup` use bare command names with shell-safe arguments.
 - The UI server binds to `127.0.0.1`, checks the `Host` header (DNS rebinding), requires an `X-VibeKey` header and same-origin `Origin` on every mutation (CSRF), and serves hosted apps under a `sandbox` CSP so they cannot call the launcher API.
-- `setup` steps (e.g. `npm install`) run third-party code. Add from GitHub shows them in the preview before you install.
+- `setup` steps (e.g. `npm install`) and `github-installer` scripts run third-party code with your permissions; containment redirects where they write, it is not a sandbox. Add from GitHub shows `setup` in the preview before you install and never produces an installer package.
 
 ## Development
 
@@ -161,6 +186,7 @@ Launch kinds: `exe` (glob resolved inside the app folder; `console: true` opens 
 npm run typecheck && npm run build && npm test   # = npm run check
 npm run test:live                                # read-only checks of the starter catalog against the real GitHub API
 npm run test:install                             # really install every entry for this OS (~1 GB, temp folder)
+npm run test:install -- unsloth                  # Unsloth is only installed when named (~7 GB)
 ```
 
 Tests mock the GitHub HTTP API with a local server and use temporary `VIBEKEY_ROOT` folders; the Playwright smoke test (`tests/e2e`) drives the real UI in headless Chromium (`npx playwright install chromium` once).

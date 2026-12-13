@@ -58,6 +58,7 @@ const state = {
   jobs: new Map(), // appId -> { jobId, progress, error }
   rowStatus: new Map(), // appId -> { text, err }
   checking: false,
+  kitRunning: false,
   openMenu: null,
   inspected: null,
 };
@@ -66,6 +67,7 @@ const VIEWS = [
   ['favorites', 'Favorites'],
   ['installed', 'Installed'],
   ['discover', 'Discover Catalog'],
+  ['kit', 'Power Kit'],
   ['updates', 'Updates'],
 ];
 
@@ -85,6 +87,7 @@ async function refresh() {
 
 const apps = () => state.data?.apps ?? [];
 const hasUpdate = (a) => !!a.installed && a.update?.available === true;
+const inKit = (a) => (a.manifest.tags ?? []).includes('power-kit');
 
 function visibleApps() {
   const q = state.query.trim().toLowerCase();
@@ -93,6 +96,7 @@ function visibleApps() {
     if (state.view === 'installed' && !a.installed) return false;
     if (state.view === 'updates' && !hasUpdate(a)) return false;
     if (state.view === 'discover' && !a.inCatalog) return false;
+    if (state.view === 'kit' && !inKit(a)) return false;
     if (state.category !== 'all' && a.manifest.category !== state.category) return false;
     if (!q) return true;
     const hay = [a.manifest.name, a.manifest.id, a.manifest.description, a.manifest.category, ...(a.manifest.tags ?? [])].join(' ').toLowerCase();
@@ -109,6 +113,7 @@ function renderNav() {
     installed: list.filter((a) => a.installed).length,
     discover: list.filter((a) => a.inCatalog).length,
     updates: list.filter(hasUpdate).length,
+    kit: list.filter(inKit).length,
   };
   const views = $('#nav-views');
   views.replaceChildren(
@@ -204,6 +209,7 @@ function card(a) {
     ),
     el('p', { class: 'desc', text: m.description, title: m.description }),
     versionRow(a),
+    state.view === 'kit' && m.offlineNote ? el('p', { class: 'offline-note' }, el('b', { text: 'Offline: ' }), m.offlineNote) : null,
     job && !job.error ? progressBar(job) : null,
     status ? el('div', { class: `status${status.err ? ' err' : ''}`, text: status.text }) : null,
     actions,
@@ -244,6 +250,7 @@ function render() {
   $('#view-title').textContent = state.view === 'updates' ? `Updates (${nUpdates})` : viewLabel;
   $('#view-count').textContent = `${list.length} ${list.length === 1 ? 'app' : 'apps'}${state.category !== 'all' ? ` in ${state.category}` : ''}`;
   $('#last-checked').textContent = state.data.lastCheckedAt ? `Checked ${new Date(state.data.lastCheckedAt).toLocaleTimeString()}` : 'Updates not checked yet';
+  renderKit();
   $('#grid').replaceChildren(...list.map(card));
   const empty = $('#empty');
   empty.hidden = list.length > 0;
@@ -252,8 +259,39 @@ function render() {
       state.query ? `No apps match “${state.query}”.` :
       state.view === 'favorites' ? 'Nothing pinned yet. Use the star on any app to pin it here.' :
       state.view === 'installed' ? 'Nothing installed yet. Open Discover Catalog to install your first app.' :
+      state.view === 'kit' ? 'No Power Kit tools are available on this system.' :
       state.view === 'updates' ? (state.data.lastCheckedAt ? 'Everything is up to date.' : 'Run “Check updates” to look for new versions.') :
       'No apps in this category.';
+  }
+}
+
+// The multi-gigabyte installer goes last, so everything else is ready while it downloads.
+const kitMissing = () => apps().filter((a) => inKit(a) && !a.installed).sort((a, b) => (a.manifest.type === 'github-installer') - (b.manifest.type === 'github-installer'));
+
+function renderKit() {
+  $('#kit').hidden = state.view !== 'kit';
+  const all = apps().filter(inKit);
+  const missing = kitMissing();
+  $('#kit-summary').textContent = `${all.length - missing.length} of ${all.length} installed`;
+  const button = $('#kit-install');
+  button.hidden = missing.length === 0;
+  button.disabled = state.kitRunning;
+  button.textContent = state.kitRunning ? 'Installing…' : missing.length === all.length ? 'Install all' : `Install the other ${missing.length}`;
+}
+
+async function installKit() {
+  const missing = kitMissing();
+  const big = missing.find((a) => a.manifest.type === 'github-installer');
+  const warning = big ? `\n\n${big.manifest.name} downloads several GB and needs about 10 GB free. It is installed last.` : '';
+  if (!missing.length || !confirm(`Install ${missing.length} ${missing.length === 1 ? 'tool' : 'tools'}?${warning}`)) return;
+  state.kitRunning = true;
+  render();
+  try {
+    // One at a time: a failure is reported on its own card and the rest still install.
+    for (const a of missing) await startJob(a, 'install');
+  } finally {
+    state.kitRunning = false;
+    render();
   }
 }
 
@@ -295,7 +333,7 @@ async function startJob(a, kind) {
   state.rowStatus.delete(a.id);
   try {
     const job = await api(`${kind}/${a.id}`, { method: 'POST' });
-    trackJob(a.id, job.id, a.manifest.name);
+    await trackJob(a.id, job.id, a.manifest.name);
   } catch (e) {
     toast(e.message, true);
   }
@@ -304,11 +342,13 @@ async function startJob(a, kind) {
 function trackJob(appId, jobId, name) {
   state.jobs.set(appId, { jobId, progress: null });
   render();
+  let finished;
+  const done = new Promise((resolve) => (finished = resolve));
   const tick = async () => {
     try {
       const job = await api(`jobs/${jobId}`);
       const cur = state.jobs.get(appId);
-      if (!cur) return;
+      if (!cur) return finished();
       if (job.status === 'running') {
         cur.progress = job.progress ?? null;
         render();
@@ -325,13 +365,16 @@ function trackJob(appId, jobId, name) {
         for (const w of r?.warnings ?? []) if (/not found/.test(w)) toast(w, true);
       }
       await refresh();
+      finished();
     } catch (e) {
       state.jobs.delete(appId);
       toast(e.message, true);
       render();
+      finished();
     }
   };
   setTimeout(tick, 200);
+  return done;
 }
 
 async function checkUpdates() {
@@ -515,6 +558,7 @@ $('#btn-theme').addEventListener('click', () => {
 });
 syncThemeButton();
 $('#btn-add').addEventListener('click', openAdd);
+$('#kit-install').addEventListener('click', installKit);
 $('#btn-health').addEventListener('click', openHealth);
 $('#add-inspect').addEventListener('click', inspect);
 $('#add-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inspect(); } });

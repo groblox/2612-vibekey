@@ -122,7 +122,7 @@ export function ensureRoot(root: string, platform?: string, arch?: string): Root
   return p;
 }
 
-export function dirSize(dir: string): number {
+export function dirSize(dir: string, seen = new Set<string>()): number {
   let total = 0;
   let entries: fs.Dirent[];
   try {
@@ -133,8 +133,17 @@ export function dirSize(dir: string): number {
   for (const e of entries) {
     const full = path.join(dir, e.name);
     try {
-      if (e.isDirectory()) total += dirSize(full);
-      else if (e.isFile()) total += fs.statSync(full).size;
+      if (e.isDirectory()) total += dirSize(full, seen);
+      else if (e.isFile()) {
+        const s = fs.statSync(full);
+        // Hard links share their bytes (uv links a venv to its cache), so count each file once.
+        if (s.nlink > 1) {
+          const key = `${s.dev}:${s.ino}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+        }
+        total += s.size;
+      }
     } catch {
       /* ignore vanished files */
     }

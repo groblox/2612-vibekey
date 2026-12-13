@@ -260,7 +260,8 @@
       "launch": { "kind": "exe", "path": "**/dnGREP.exe" },
       "homepage": "https://dngrep.github.io",
       "license": "GPL-3.0",
-      "tags": ["pdf", "search", "documents", "offline"],
+      "tags": ["pdf", "search", "documents", "offline", "power-kit"],
+      "offlineNote": "Nothing: it works offline as installed.",
       "platforms": { "win32": {} }
     },
     {
@@ -274,7 +275,8 @@
       "launch": { "kind": "exe", "path": "**/rga", "args": ["--help"], "console": true},
       "homepage": "https://github.com/phiresky/ripgrep-all",
       "license": "AGPL-3.0",
-      "tags": ["pdf", "search", "documents", "cli"],
+      "tags": ["pdf", "search", "documents", "cli", "power-kit"],
+      "offlineNote": "Run brew install poppler while online; without it PDFs are not searched.",
       "platforms": {
         "darwin-arm64": {},
         "darwin-x64": {
@@ -285,21 +287,33 @@
     },
     {
       "id": "unsloth",
-      "name": "Unsloth Desktop",
-      "description": "Run and fine-tune AI models on your own computer. Download models before an outage. On Windows this runs Unsloth's installer, which installs onto the PC, not this drive.",
+      "name": "Unsloth Studio",
+      "description": "Run and fine-tune AI models on your own computer, in a browser tab. Everything it installs stays in this folder. Needs about 10 GB free.",
       "category": "AI & Dev",
-      "type": "github-release",
+      "type": "github-installer",
       "repo": "unslothai/unsloth",
-      "asset": { "pattern": "Unsloth-Desktop-Windows-x64.exe", "saveAs": "Unsloth-Setup.exe" },
-      "launch": { "kind": "exe", "path": "Unsloth-Setup.exe" },
+      "script": "install.ps1",
+      "env": {
+        "UNSLOTH_HOME": "{home}",
+        "UNSLOTH_STUDIO_HOME": "{home}/studio",
+        "UNSLOTH_STUDIO_DOCUMENTS_HOME": "{data}/documents",
+        "HF_HOME": "{data}/huggingface",
+        "TORCHINDUCTOR_CACHE_DIR": "{home}/studio/cache/torchinductor",
+        "UNSLOTH_SKIP_AUTOSTART": "1",
+        "UNSLOTH_ISOLATE_UV_CACHE": "1"
+      },
+      "runtime": ["studio/unsloth_studio", "studio/cache", "studio/bin", "studio/python", "studio/uv", "studio/mxc-runtime", "llama.cpp", "whisper.cpp", "audio.cpp", "node", "_profile/AppData/Local/npm-cache", "_profile/.cache"],
+      "venv": "studio/unsloth_studio",
+      "launch": { "kind": "exe", "path": "studio/unsloth_studio/Scripts/python.exe", "args": ["-I", "-m", "unsloth_cli", "studio", "-p", "8898"], "openUrl": "http://127.0.0.1:8898", "console": true },
       "homepage": "https://unsloth.ai",
-      "license": "Apache-2.0",
-      "tags": ["llm", "ai", "offline", "training"],
+      "license": "Apache-2.0 / AGPL-3.0",
+      "tags": ["llm", "ai", "offline", "training", "power-kit"],
+      "offlineNote": "Open it once while online and download the models you want to keep.",
       "platforms": {
         "win32": {},
         "darwin-arm64": {
-          "asset": { "pattern": "Unsloth-Desktop-ARM64.app.tar.gz" },
-          "launch": { "kind": "exe", "path": "**/*.app" }
+          "script": "install.sh",
+          "launch": { "kind": "exe", "path": "studio/unsloth_studio/bin/python", "args": ["-I", "-m", "unsloth_cli", "studio", "-p", "8898"], "openUrl": "http://127.0.0.1:8898", "console": true }
         }
       }
     },
@@ -314,7 +328,8 @@
       "launch": { "kind": "exe", "path": "**/trip.exe", "args": ["--help"], "console": true},
       "homepage": "https://trippy.rs",
       "license": "Apache-2.0",
-      "tags": ["network", "traceroute", "cli"],
+      "tags": ["network", "traceroute", "cli", "power-kit"],
+      "offlineNote": "Nothing. Tracing usually needs administrator rights.",
       "platforms": {
         "win32": {},
         "darwin-arm64": {
@@ -338,7 +353,8 @@
       "launch": { "kind": "exe", "path": "**/gping.exe", "args": ["--help"], "console": true},
       "homepage": "https://github.com/orf/gping",
       "license": "MIT",
-      "tags": ["network", "ping", "cli"],
+      "tags": ["network", "ping", "cli", "power-kit"],
+      "offlineNote": "Nothing: it works offline as installed.",
       "platforms": {
         "win32": {},
         "darwin-arm64": {
@@ -362,7 +378,8 @@
       "launch": { "kind": "exe", "path": "ipscan.exe" },
       "homepage": "https://angryip.org",
       "license": "GPL-2.0",
-      "tags": ["network", "scanner", "lan"],
+      "tags": ["network", "scanner", "lan", "power-kit"],
+      "offlineNote": "On Windows, install Java while you are online.",
       "platforms": {
         "win32": {},
         "darwin-arm64": { "asset": { "pattern": "ipscan-*-macArm64.zip" }, "launch": { "kind": "exe", "path": "**/*.app" } },
@@ -380,7 +397,8 @@
       "launch": { "kind": "exe", "path": "**/Arduino IDE.exe" },
       "homepage": "https://www.arduino.cc/en/software",
       "license": "AGPL-3.0",
-      "tags": ["arduino", "microcontroller", "ide"],
+      "tags": ["arduino", "microcontroller", "ide", "power-kit"],
+      "offlineNote": "Install your board packages and libraries while online. They are stored on the computer, not this drive.",
       "platforms": {
         "win32": {},
         "darwin-arm64": { "asset": { "pattern": "arduino-ide_*_macOS_arm64.zip" }, "launch": { "kind": "exe", "path": "**/*.app" } },
@@ -398,7 +416,8 @@
       "launch": { "kind": "exe", "path": "**/esptool.exe", "args": ["--help"], "console": true},
       "homepage": "https://github.com/espressif/esptool",
       "license": "GPL-2.0",
-      "tags": ["esp32", "microcontroller", "flash", "cli"],
+      "tags": ["esp32", "microcontroller", "flash", "cli", "power-kit"],
+      "offlineNote": "Keep the firmware files you might flash on this drive.",
       "platforms": {
         "win32": {},
         "darwin-arm64": {
@@ -422,7 +441,8 @@
       "launch": { "kind": "exe", "path": "**/meshcore_open.exe" },
       "homepage": "https://github.com/zjs81/meshcore-open",
       "license": "MIT",
-      "tags": ["meshcore", "lora", "mesh", "radio", "offline"],
+      "tags": ["meshcore", "lora", "mesh", "radio", "offline", "power-kit"],
+      "offlineNote": "Pair your radio once and check that messages go through.",
       "platforms": {
         "win32": {},
         "darwin-arm64": { "asset": { "pattern": "meshcore-open-*-macos.zip" }, "launch": { "kind": "exe", "path": "**/*.app" } },
@@ -441,7 +461,8 @@
       "launch": { "kind": "command", "command": "uv", "args": ["run", "meshcli"], "console": true},
       "homepage": "https://github.com/meshcore-dev/meshcore-cli",
       "license": "MIT",
-      "tags": ["meshcore", "lora", "cli", "python"]
+      "tags": ["meshcore", "lora", "cli", "python", "power-kit"],
+      "offlineNote": "Needs uv installed. Launch it once while online so it can fetch its Python packages."
     },
     {
       "id": "meshtastic-web",
@@ -455,7 +476,8 @@
       "launch": { "kind": "static", "path": "index.html", "isolated": true},
       "homepage": "https://meshtastic.org",
       "license": "GPL-3.0",
-      "tags": ["meshtastic", "lora", "mesh", "radio", "offline"]
+      "tags": ["meshtastic", "lora", "mesh", "radio", "offline", "power-kit"],
+      "offlineNote": "Use Chrome or Edge for USB and Bluetooth radios."
     }
   ]
 }

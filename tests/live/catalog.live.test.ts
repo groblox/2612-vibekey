@@ -31,7 +31,7 @@ describe('starter catalog vs. live GitHub API', () => {
     expect(repo.archived, 'repo is archived').toBe(false);
     expect(repo.pushed_at && Date.now() - Date.parse(repo.pushed_at) < 400 * 24 * 3600 * 1000, 'repo active in the last ~13 months').toBe(true);
     const spdx = repo.license?.spdx_id;
-    if (license && spdx && spdx !== 'NOASSERTION' && m.license) expect(spdx.split('-').slice(0, 2).join('-'), 'license family').toBe(m.license.split('-').slice(0, 2).join('-'));
+    if (license && spdx && spdx !== 'NOASSERTION' && m.license) expect(spdx.split('-').slice(0, 2).join('-'), 'license family').toBe(m.license.split(' ')[0]!.split('-').slice(0, 2).join('-'));
     const release = await gh.getLatestRelease(m.repo);
     expect(release, 'has a published release').not.toBeNull();
     return release!;
@@ -44,6 +44,13 @@ describe('starter catalog vs. live GitHub API', () => {
       it(`${m.id} on ${platform}-${arch}: ${m.repo} is active and its release/asset resolves`, async () => {
         // A platform can come from another repo (FFmpeg); the listed license describes the program, not that repo.
         const release = await checkRepo(m, m.repo === (base as { repo?: string }).repo);
+        if (m.type === 'github-installer') {
+          const script = path.join(tmpDir(), path.posix.basename(m.script));
+          const url = `${gh.apiBase}/repos/${m.repo}/contents/${m.script}?ref=${encodeURIComponent(release!.tag_name)}`;
+          const got = await gh.download(url, script, { accept: 'application/vnd.github.raw' });
+          expect(got.size, `${m.script} at ${release!.tag_name}`).toBeGreaterThan(10_000);
+          return;
+        }
         if (m.type !== 'github-release') return;
         const r = matchAsset(release!.assets, m.asset.pattern, m.asset.exclude);
         expect(r.error).toBeUndefined();

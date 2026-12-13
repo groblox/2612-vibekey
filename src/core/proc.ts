@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 
 export interface RunResult {
@@ -65,6 +66,57 @@ export function runCommand(command: string, args: string[], opts: { cwd: string;
     );
   });
 }
+
+export type ScriptRunner = (
+  file: string,
+  args: string[],
+  opts: { cwd: string; env: NodeJS.ProcessEnv; logFile: string; onLine?: (line: string) => void; timeoutMs?: number },
+) => Promise<void>;
+
+/** Run a long installer: everything goes to `logFile`, each line is reported, and a hang kills the whole tree. */
+export const runScript: ScriptRunner = (file, args, opts) =>
+  new Promise((resolve, reject) => {
+    fs.mkdirSync(path.dirname(opts.logFile), { recursive: true });
+    const log = fs.openSync(opts.logFile, 'w');
+    const posix = process.platform !== 'win32';
+    const child = spawn(file, args, { cwd: opts.cwd, env: opts.env, stdio: ['ignore', 'pipe', 'pipe'], detached: posix, windowsHide: true });
+    const tail: string[] = [];
+    let pending = '';
+    const take = (chunk: Buffer) => {
+      fs.writeSync(log, chunk);
+      const lines = (pending + chunk.toString()).split(/\r\n|\n|\r/);
+      pending = lines.pop() ?? '';
+      for (const raw of lines) {
+        // eslint-disable-next-line no-control-regex
+        const line = raw.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').trim();
+        if (!line) continue;
+        tail.push(line);
+        if (tail.length > 8) tail.shift();
+        opts.onLine?.(line.slice(0, 200));
+      }
+    };
+    child.stdout.on('data', take);
+    child.stderr.on('data', take);
+    const limit = opts.timeoutMs ?? 3 * 60 * 60_000;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (!posix) spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
+      else if (child.pid) process.kill(-child.pid, 'SIGKILL');
+    }, limit);
+    const done = (error?: Error) => {
+      clearTimeout(timer);
+      fs.closeSync(log);
+      if (error) reject(error);
+      else resolve();
+    };
+    child.on('error', (e) => done(e));
+    child.on('close', (code) => {
+      if (code === 0) return done();
+      const why = timedOut ? `did not finish within ${Math.round(limit / 60_000)} minutes` : `failed with exit code ${code}`;
+      done(new Error(`The install script ${why}. Full log: ${opts.logFile}\n${tail.join('\n').slice(-800)}`));
+    });
+  });
 
 export type Spawner = (file: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; verbatim?: boolean; detached?: boolean }) => ChildProcess | undefined;
 

@@ -17,8 +17,10 @@ let browser: Browser;
 let root: string;
 const launched: { file: string; args: string[] }[] = [];
 const shots = path.resolve('test-results');
-/** How many starter entries have a build for the machine running the test. */
-const STARTER = (JSON.parse(fs.readFileSync(path.join(programDir(), 'Catalog', 'starter.json'), 'utf8')) as { entries: unknown[] }).entries.filter((e) => forPlatform(assertManifest(e))).length;
+/** The starter entries that have a build for the machine running the test. */
+const HERE = (JSON.parse(fs.readFileSync(path.join(programDir(), 'Catalog', 'starter.json'), 'utf8')) as { entries: unknown[] }).entries.map(assertManifest).filter((m) => forPlatform(m));
+const STARTER = HERE.length;
+const KIT = HERE.filter((m) => m.tags?.includes('power-kit'));
 
 async function launchBrowser(): Promise<Browser> {
   try {
@@ -71,7 +73,7 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
 
     // ── sidebar: views + all categories, each populated by the starter catalog
     const views = await page.locator('#nav-views button').allInnerTexts();
-    expect(views.map((v) => v.replace(/\s+\d+$/, ''))).toEqual(['Favorites', 'Installed', 'Discover Catalog', 'Updates (0)']);
+    expect(views.map((v) => v.replace(/\s+\d+$/, ''))).toEqual(['Favorites', 'Installed', 'Discover Catalog', 'Power Kit', 'Updates (0)']);
     const catButtons = await page.locator('#nav-cats button').allInnerTexts();
     expect(catButtons.map((c) => c.replace(/\s+\d+$/, ''))).toEqual(['All apps', ...CATEGORIES]);
     for (const cat of CATEGORIES) {
@@ -185,6 +187,26 @@ describe('Launcher UI smoke test (headless Chromium)', () => {
     await page.screenshot({ path: path.join(shots, 'discover.png') });
 
     expect(problems).toEqual([]);
+    await page.close();
+  });
+
+  it('gathers the outage tools in the Power Kit and confirms before installing them all', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const asked: string[] = [];
+    page.on('dialog', (d) => (asked.push(d.message()), void d.dismiss()));
+    await page.goto(srv.url);
+    await page.locator('[data-view="kit"]').click();
+    await expect.poll(() => page.locator('.card').count()).toBe(KIT.length);
+    await pw(page.locator('#kit-summary')).toHaveText(`0 of ${KIT.length} installed`);
+    await pw(page.locator('.card .offline-note')).toHaveCount(KIT.length);
+    await page.screenshot({ path: path.join(shots, 'power-kit.png'), fullPage: true });
+    await page.locator('#kit-install').click();
+    expect(asked[0]).toContain(`Install ${KIT.length} tools?`);
+    expect(asked[0]?.includes('several GB')).toBe(KIT.some((m) => m.type === 'github-installer'));
+    await pw(page.locator('.progress')).toHaveCount(0);
+    await page.locator('[data-view="discover"]').click();
+    await pw(page.locator('#kit')).toBeHidden();
+    await pw(page.locator('.card .offline-note')).toHaveCount(0);
     await page.close();
   });
 

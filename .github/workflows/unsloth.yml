@@ -1,0 +1,37 @@
+name: Unsloth install
+
+# Several GB and many runner minutes, so it only runs when asked: add the `test-unsloth` label to a PR.
+on:
+  pull_request:
+    types: [labeled]
+
+jobs:
+  install:
+    if: github.event.label.name == 'test-unsloth'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:install -- unsloth
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      # A clean machine has none of these, so anything found here was left behind by the installer.
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $user = [Environment]::GetEnvironmentVariables('User')
+          $left = @('TORCHINDUCTOR_CACHE_DIR', 'CUDA_PATH') | Where-Object { $user.Contains($_) }
+          if (Test-Path HKCU:\Software\Unsloth) { $left += 'HKCU:\Software\Unsloth' }
+          if ($left) { throw "Left on the machine: $($left -join ', ')" }
+          if (Test-Path "$env:USERPROFILE\.unsloth") { throw 'Wrote to the user profile' }
+      - if: runner.os == 'macOS'
+        run: test ! -e "$HOME/.unsloth"

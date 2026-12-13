@@ -240,9 +240,9 @@ export class GithubClient {
   async download(
     url: string,
     dest: string,
-    opts: { onProgress?: (received: number, total?: number) => void; signal?: AbortSignal } = {},
+    opts: { onProgress?: (received: number, total?: number) => void; signal?: AbortSignal; accept?: string } = {},
   ): Promise<{ size: number; sha256: string }> {
-    const headers = await this.headers(url, { accept: '*/*' });
+    const headers = await this.headers(url, { accept: opts.accept ?? '*/*' });
     const res = await this.fetchImpl(url, { headers, redirect: 'follow', signal: opts.signal ?? AbortSignal.timeout(30 * 60_000) });
     if (!res.ok || !res.body) throw await this.errorFor(res, url);
     const total = Number(res.headers.get('content-length')) || undefined;

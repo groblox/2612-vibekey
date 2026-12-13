@@ -6,17 +6,20 @@ import { loadConfig, saveConfig, type VibeKeyConfig } from './config.js';
 import { ArchiveError, extractDmg, extractTar, extractZip, gunzipFiles, looksLikeZip, type ExtractOptions } from './extract.js';
 import { globToRegExp, hasGlob, matchAsset } from './glob.js';
 import { GithubClient, type GhRelease } from './github.js';
+import { installerEnv, installerHome, runInstaller } from './installer.js';
+import { pinVenv, relocateVenv, type RegRunner } from './contain.js';
 import { guardedMove, setupFingerprints } from './gitguard.js';
 import {
   assertManifest,
   isExternalReference,
+  type GithubInstallerManifest,
   type GithubReleaseManifest,
   type GithubRepoManifest,
   type LocalAppManifest,
   type PackageManifest,
 } from './manifest.js';
 import { dirSize, ensureRoot, isInside, resolveInside, rootPaths, type RootPaths } from './paths.js';
-import { git, gitAvailable, runCommand } from './proc.js';
+import { git, gitAvailable, runCommand, runScript, type ScriptRunner } from './proc.js';
 import {
   loadUpdateCache,
   readInstalled,
@@ -48,6 +51,9 @@ export interface EngineOptions {
   /** OS and CPU to install for; defaults to this machine. Overridden in tests. */
   platform?: NodeJS.Platform;
   arch?: string;
+  /** How vendor install scripts run and how the registry is read; replaced in tests. */
+  runScript?: ScriptRunner;
+  reg?: RegRunner;
   /** Touch nothing on construction (no folder skeleton, catalog seeding or staging cleanup). For inspection only. */
   readOnly?: boolean;
 }
@@ -110,6 +116,8 @@ export class Engine {
   private readonly gitBase: string;
   private readonly env: NodeJS.ProcessEnv;
   private readonly renameRetryMs: number;
+  private readonly runScript: ScriptRunner;
+  private readonly reg: RegRunner | undefined;
   readonly platform: NodeJS.Platform;
   readonly arch: string;
   private readonly updatesFile: string;
@@ -131,6 +139,8 @@ export class Engine {
       });
     this.gitBase = opts.gitBase ?? this.env.VIBEKEY_GIT_BASE ?? 'https://github.com/';
     this.renameRetryMs = opts.renameRetryMs ?? 250;
+    this.runScript = opts.runScript ?? runScript;
+    this.reg = opts.reg;
     this.catalogCache = this.readCatalog();
     this.updates = loadUpdateCache(this.updatesFile);
     if (!opts.readOnly) this.cleanStaging();
@@ -214,12 +224,34 @@ export class Engine {
   /** Directory the app actually runs from (the wrapped folder for reference-mode local apps). */
   resolveAppRoot(info: InstalledInfo): string {
     if (info.method === 'reference' && info.reference) return path.resolve(this.paths.root, info.reference);
+    if (info.method === 'installer') return installerHome(this.paths, info.id);
     return this.appDir(info.id);
+  }
+
+  /** Environment an installed app is started with. */
+  appEnv(id: string): NodeJS.ProcessEnv {
+    const m = this.getInstalled(id)?.manifest;
+    return m?.type === 'github-installer' ? installerEnv(this.paths, m, this.baseEnv(id), this.platform) : this.baseEnv(id);
+  }
+
+  /** Fix up anything that recorded where the portable folder used to be. */
+  prepareLaunch(id: string): void {
+    const m = this.getInstalled(id)?.manifest;
+    if (m?.type === 'github-installer') this.relocate(m);
+  }
+
+  private relocate(m: GithubInstallerManifest): void {
+    if (!m.venv) return;
+    const home = installerHome(this.paths, m.id);
+    const marker = path.relative(this.paths.root, home).split(path.sep).join('/');
+    relocateVenv(resolveInside(home, m.venv, 'venv'), home, marker, this.platform);
   }
 
   hasRollback(id: string): boolean {
     const info = this.getInstalled(id);
     if (info?.method === 'git') return !!info.previousCommit;
+    // The script updates its home in place; an older copy of the script alone restores nothing.
+    if (info?.method === 'installer') return false;
     return fs.existsSync(path.join(this.paths.rollback, id, '.vibekey.json'));
   }
 
@@ -380,6 +412,17 @@ export class Engine {
         const commit = await this.github.getCommitSha(m.repo, branch);
         return { version: `${branch}@${commit.slice(0, 7)}`, branch, commit, archiveUrl: `${this.github.apiBase}/repos/${m.repo}/zipball/${commit}` };
       }
+      case 'github-installer': {
+        const rel = await this.github.getLatestRelease(m.repo);
+        if (!rel) throw new Error(`${m.repo} has no published releases`);
+        const file = m.script.split('/').map(encodeURIComponent).join('/');
+        return {
+          version: rel.tag_name,
+          tag: rel.tag_name,
+          release: rel,
+          assetUrl: `${this.github.apiBase}/repos/${m.repo}/contents/${file}?ref=${encodeURIComponent(rel.tag_name)}`,
+        };
+      }
       case 'local-app':
         return { version: 'local' };
     }
@@ -494,6 +537,9 @@ export class Engine {
         case 'github-repo':
           info = await this.buildRepo(m, stage, dl, progress, warnings);
           break;
+        case 'github-installer':
+          info = await this.buildInstaller(m, stage, progress, warnings);
+          break;
         case 'local-app':
           info = await this.buildLocal(m, stage, progress);
           break;
@@ -529,6 +575,7 @@ export class Engine {
     const l = m.launch;
     if (!l || (l.kind !== 'exe' && l.kind !== 'static')) return;
     if (m.type === 'local-app' && m.mode !== 'copy') return;
+    if (m.type === 'github-installer') return; // its launch target is in the home, checked after the script ran
     if (!findByGlob(stage, l.path)) warnings.push(`Launch target "${l.path}" was not found in the package — check the manifest's launch.path.`);
   }
 
@@ -555,6 +602,42 @@ export class Engine {
       method: 'release',
       manifest: m,
       source: { repo: m.repo, ...(r.tag ? { tag: r.tag } : {}), ...(r.assetName ? { assetName: r.assetName } : {}), sha256: got.sha256, size: got.size },
+    };
+  }
+
+  /** Fetch the script at the release tag and run it against the package's home. */
+  private async buildInstaller(m: GithubInstallerManifest, stage: string, progress: ProgressFn, warnings: string[]): Promise<InstalledInfo> {
+    progress({ phase: 'resolve', message: `Resolving ${m.repo}` });
+    const r = await this.resolve(m);
+    const script = resolveInside(stage, path.posix.basename(m.script), 'script');
+    progress({ phase: 'download', message: path.posix.basename(m.script) });
+    const got = await this.github.download(r.assetUrl!, script, { accept: 'application/vnd.github.raw' });
+    this.relocate(m); // an update reuses the venv, which may have moved since it was made
+    progress({ phase: 'setup', message: 'Running the install script; this can download several GB' });
+    warnings.push(
+      ...(await runInstaller({
+        paths: this.paths,
+        manifest: m,
+        script,
+        base: this.baseEnv(m.id),
+        platform: this.platform,
+        run: this.runScript,
+        ...(this.reg ? { reg: this.reg } : {}),
+        onLine: (line) => progress({ phase: 'setup', message: line }),
+      })),
+    );
+    if (m.launch?.kind === 'exe' && !findByGlob(installerHome(this.paths, m.id), m.launch.path)) {
+      throw new Error(`The install script finished but "${m.launch.path}" is missing. Log: Data/${m.id}/install.log`);
+    }
+    if (m.venv) pinVenv(resolveInside(installerHome(this.paths, m.id), m.venv, 'venv'), this.platform);
+    return {
+      id: m.id,
+      type: m.type,
+      version: r.version,
+      installedAt: new Date().toISOString(),
+      method: 'installer',
+      manifest: m,
+      source: { repo: m.repo, ...(r.tag ? { tag: r.tag } : {}), sha256: got.sha256, size: got.size },
     };
   }
 
@@ -767,6 +850,11 @@ export class Engine {
     return this.withLock(id, async () => {
       const installed = this.getInstalled(id);
       if (!installed) throw new Error(`"${id}" is not installed.`);
+      const m = installed.manifest;
+      if (m.type === 'github-installer' && !opts.purgeData) {
+        const home = installerHome(this.paths, id);
+        for (const rel of [...(m.runtime ?? []), '_tmp']) this.rmrf(resolveInside(home, rel, 'runtime'));
+      }
       this.rmrf(this.appDir(id));
       this.rmrf(path.join(this.paths.rollback, id));
       if (opts.purgeData) this.rmrf(path.join(this.paths.data, id));
@@ -814,7 +902,7 @@ export class Engine {
         const fold = (v: string) => (this.platform === 'win32' || this.platform === 'darwin' ? v.toLowerCase() : v);
         if (fold(m.id) !== fold(id)) problems.push({ kind: 'state', message: `${STATE_FILE} belongs to package "${m.id}", not to this folder` });
         // Judge the folder being listed, not wherever the recorded id points.
-        let appRoot: string | null = info.method === 'reference' ? this.resolveAppRoot(info) : this.appDir(id);
+        let appRoot: string | null = info.method === 'reference' || info.method === 'installer' ? this.resolveAppRoot(info) : this.appDir(id);
         if (info.method === 'reference') {
           if (!info.reference) {
             problems.push({ kind: 'reference', message: 'no reference folder is recorded' });

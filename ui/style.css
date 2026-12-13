@@ -139,6 +139,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .main-head h1 { font-size: 18px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; }
 .empty { color: var(--muted); padding: 40px 0; text-align: center; }
+.kit { margin-bottom: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.kit[hidden] { display: none; }
+.kit p { margin: 0 0 8px; color: var(--muted); }
+.kit-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+.offline-note { margin: 0; padding-top: 8px; border-top: 1px solid var(--border); font-size: 12.5px; }
 
 .card {
   display: flex; flex-direction: column; gap: 10px;
@@ -176,7 +181,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .progress.indeterminate > i { width: 35%; animation: slide 1.1s ease-in-out infinite; }
 @keyframes slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
 @media (prefers-reduced-motion: reduce) { .progress.indeterminate > i { animation: none; width: 100%; opacity: .5; } }
-.status { font-size: 12px; color: var(--muted); }
+.status { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .status.err { color: var(--danger); }
 .menu { position: relative; }
 .menu-pop {
