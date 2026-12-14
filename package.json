@@ -1,6 +1,6 @@
 {
   "name": "vibekey",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "VibeKey: a LiberKey-inspired portable Windows/macOS launcher and GitHub auto-updating package hub for vibe-coded apps and open-source tools.",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
     "vibekey": "dist/cli.js"
   },
   "engines": {
-    "node": ">=20.11"
+    "node": ">=22.13"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/ensure-build.mjs --stamp",

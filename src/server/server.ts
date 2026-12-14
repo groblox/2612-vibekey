@@ -296,7 +296,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Windows cannot replace or delete a program while it runs. */
   const release = async (id: string): Promise<void> => {
     if (id === '*' || id === viewApp(engine, 'picture')?.id) await pictures.close();
-    if (id === '*' || id === KIWIX) await maps.close();
+    if (id === '*' || id === KIWIX) await maps.closeKiwix();
   };
 
   const state = () => {
@@ -369,6 +369,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const job = working.get('map')?.job;
           return send(res, 200, { ...(await maps.status(url.searchParams.has('fresh'))), job: job ? { id: job.id, place: job.place } : null });
         }
+        case 'map-states':
+          return send(res, 200, maps.states());
+        case 'map-search':
+          return send(res, 200, maps.search((url.searchParams.get('q') ?? '').slice(0, 200)));
+        case 'map-tile': {
+          const [z, x, y] = parts.slice(1).map(Number);
+          if (![z, x, y].every((n) => Number.isInteger(n) && n! >= 0) || z! > 22) throw new HttpError(400, 'Expected map-tile/z/x/y');
+          const tile = maps.tile(z!, x!, y!);
+          if (!tile) return void res.writeHead(204, { 'cache-control': 'no-store' }).end();
+          res.writeHead(200, { 'content-type': 'application/vnd.mapbox-vector-tile', 'content-length': tile.length, 'cache-control': 'no-store', ...(tile[0] === 0x1f ? { 'content-encoding': 'gzip' } : {}) });
+          return void res.end(tile);
+        }
         case 'convert':
           return send(res, 200, converter.table());
         case 'converted': {
@@ -433,9 +445,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       case 'map-get':
         return send(res, 202, await startMap(needId()));
       case 'map-open': {
-        const address = await maps.open(needId());
+        const at = await maps.open(needId());
+        const address = at.startsWith('/') ? serverBase() + at : at;
         openExternal(address, opts.launchCtx?.spawner);
-        servingApps = true;
+        // Our own page tells when it is closed; Kiwix's does not.
+        if (address === at) servingApps = true;
         return send(res, 200, { ok: true, url: address });
       }
       case 'map-delete': {

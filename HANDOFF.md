@@ -1,6 +1,6 @@
 # Handoff
 
-State of VibeKey as of **2026-12-13**, with everything merged. Version 1.1.0 is released for Windows; the newest Mac program is still 1.0.0. For whoever picks this up next, person or coding agent.
+State of VibeKey as of **2026-12-13**, with everything merged. Version 1.2.0 is released for Windows; the newest Mac program is still 1.0.0. For whoever picks this up next, person or coding agent.
 
 ## Start here
 
@@ -17,7 +17,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 
 ## Where things stand
 
-- No pull requests are open. Release 1.0.0 ends at PR #24 and holds both programs. Release 1.1.0 adds Picture ID and Maps and was built on the development PC, so it holds only the Windows program: the Mac one has to be built on a Mac, and GitHub's free minutes were used up.
+- No pull requests are open. Release 1.0.0 ends at PR #24 and holds both programs. Release 1.1.0 adds Picture ID and Maps and was built on the development PC, so it holds only the Windows program; so does 1.2.0, which adds maps of single US states. The Mac one has to be built on a Mac, and GitHub's free minutes were used up.
 - Catalogs: 32 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
 - The repository is private.
 
@@ -38,6 +38,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | Picture ID: names, questions, "show where" | #25 |
 | CI runs only for releases and by hand | #26 |
 | Maps page; phone apps recognised in Add from GitHub | #28 |
+| Maps of US states | closes #30 |
 
 ## Decisions, and why
 
@@ -48,7 +49,8 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | llama.cpp, Vulkan build on Windows | One small download for any GPU or the CPU; the CUDA builds are several times larger |
 | `buildTagAsset` | llama.cpp's stable releases hold only the tag of a build; the builds themselves are pre-releases that change many times a day |
 | Kiwix's server, not Kiwix Desktop | Desktop 2.5.1 cannot display current map files ("requires Fetch API") |
-| Maps from Kiwix, not MAPS.ME or Organic Maps | Those are phone apps: MAPS.ME's repository (`mapsme/omim`) is source code last changed in 2022, and Organic Maps publishes only an Android file. Kiwix has ready files and a program we already install. Its weak points: no US states, no addresses, no directions |
+| Maps from Kiwix, not MAPS.ME or Organic Maps | Those are phone apps: MAPS.ME's repository (`mapsme/omim`) is source code last changed in 2022, and Organic Maps publishes only an Android file. Kiwix has ready files and a program we already install. Its weak points: no single US states, no streets in the search, no directions |
+| US states from Geofabrik, shown by MapLibre in our own page | Ready files per state, 4 to 820 MB. Cutting states out of Kiwix's or Protomaps' world file would need more code or another program. Having the tiles ourselves also gives a search for streets and places |
 | calibre from its MSI via `msiexec /a` | Its portable installer rejects paths as long as ours; an administrative install registers nothing |
 | `download` type | Kiwix tools and TestDisk are not on GitHub releases |
 | Personal tools in `mine.json` | One repository is private; CI and the live test skip them |
@@ -107,7 +109,8 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 
 - Kiwix: a real country map displayed, with no requests to other hosts.
 - llama.cpp: installed, launched and answered a chat request with a tiny test model; its device list showed the graphics card.
-- Maps: a fresh folder, Kiwix installed on the way, the Andorra map (125 MB) stopped, continued after a reload, opened and searched. Larger maps were not downloaded.
+- Maps: a fresh folder, Kiwix installed on the way, the Andorra map (125 MB) stopped, continued after a reload, opened and searched. The United States map was only started.
+- Maps of states: Alabama, DC, Rhode Island and Connecticut downloaded and opened; streets, hospitals and towns found; the two neighbours joined without a seam.
 - calibre, TestDisk, QPhotoRec, Jardin, thermal printer status: started. Jardin's page rendered.
 - Voice to text: a fresh install from the launcher, reuse of a model placed in a Hugging Face cache, an MP3, an MKV, a simulated microphone, stopping, copying and subtitles.
 - Convert files: 119 conversions, every format offered for 16 kinds of sample, and an iPhone-type HEIC picture. Each result was recognised by its first bytes; a handful were opened and read.
@@ -143,9 +146,10 @@ Roughly in order of how much they would hurt.
 
 ## Possible next steps
 
-- The Mac program of 1.1.0: when GitHub's minutes are back, ask the owner, start the workflow by hand on `main` with `downloads`, try the result, and add it to the release (`gh release upload`).
-- Next release: raise the version in `package.json` and push a tag such as `v1.2.0`. CI builds and tests both programs and attaches them to a GitHub release. To release by hand without starting a run, put `[skip ci]` in the message of the commit that gets the tag.
-- Maps of single US states or of a drawn rectangle: `pmtiles extract` can cut them out of the daily Protomaps build, but VibeKey would then need its own map viewer.
+- The Mac program of 1.2.0: when GitHub's minutes are back, ask the owner, start the workflow by hand on `main` with `downloads`, try the result, and add it to the release (`gh release upload`).
+- Next release: raise the version in `package.json` and push a tag such as `v1.3.0`. CI builds and tests both programs and attaches them to a GitHub release. To release by hand without starting a run, put `[skip ci]` in the message of the commit that gets the tag.
+- Countries from Geofabrik too, for their better search and to make Kiwix unnecessary for maps: it has the same files for other countries. Letters other than Latin would have to be added to `ui/vendor/fonts/`.
+- Searching for a house number: the map files have the numbers without their street.
 - A species model behind Picture ID for plants and animals.
 - Delete or keep the `github-installer` code.
 - Run the offline rehearsal in the README on the real drive, on Windows and on a Mac.

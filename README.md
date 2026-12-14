@@ -141,18 +141,25 @@ A second catalog, `examples-ben-vibe`, holds templates for running local project
 
 ### Maps
 
-Open **Maps** on the left, find a country and press **Download**. When it is done, press **Open**: the map appears in your browser and needs no internet. The first download also installs Kiwix, which shows the maps.
+Open **Maps** on the left, find a US state or a country and press **Download**. When it is done, press **Open**: the map appears in your browser and needs no internet. All maps are made from OpenStreetMap, with streets, buildings and house numbers.
 
-- The maps are [Kiwix's](https://download.kiwix.org/zim/maps/), made from OpenStreetMap, with streets and buildings. There is one file per country, and some for larger areas. Andorra is 125 MB, the United Kingdom 1.8 GB, the United States 15 GB. There are none for single US states.
-- **A download can be stopped and continued**, also another day. It goes on by itself after a short break in the connection, and the finished file is checked.
-- To find a town in an open map, type its name at the top and **pick it from the list** that appears; pressing Enter alone finds nothing. Then zoom in. Street addresses cannot be searched.
-- They are for looking things up. They do not give directions and do not know where you are.
+**US states**, with DC, Puerto Rico and the US Virgin Islands:
+
+- Most take 100 to 400 MB; the largest are Texas, California and New York with about 820 MB each. The files come from [Geofabrik](https://download.geofabrik.de/north-america/us.html).
+- The states you have open together, as one map. A strip of the neighbouring states is included.
+- Search finds towns, streets and named places such as shops, schools and hospitals. It does not find house numbers, though the map shows them. "Near" in the results means the closest town, not the postal address.
+- **Alaska** is only part of the map of the whole United States, because its own file is 28 GB.
+
+**Countries and larger areas** come from [Kiwix](https://download.kiwix.org/zim/maps/). The first one also installs Kiwix, which shows them. Andorra is 125 MB, the United Kingdom 1.8 GB, the whole United States 15 GB. To find a town there, type its name at the top and **pick it from the list** that appears; pressing Enter alone finds nothing.
+
+- **A download can be stopped and continued.** It goes on by itself after a short break in the connection. The files of states are renewed every day, so one that was stopped has to start again the next day.
+- The maps are for looking things up. They do not give directions and do not know where you are.
 - USB sticks formatted as FAT32 cannot hold files above 4 GB. VibeKey says so before it starts.
-- The files are in `Data/kiwix/`. On the command line: `vibekey maps`, `vibekey maps andorra`, `vibekey maps open andorra`.
+- States are kept in `Data/maps/`, the others in `Data/kiwix/`. On the command line: `vibekey maps`, `vibekey maps alabama`, `vibekey maps open alabama`.
 
 ### Offline reference (Kiwix)
 
-Save `.zim` files into `Data/kiwix/`, then press **Launch** on Kiwix. It serves every file in that folder, maps included, at `http://127.0.0.1:8791`.
+Save `.zim` files into `Data/kiwix/`, then press **Launch** on Kiwix. It serves every file in that folder, maps of countries included, at `http://127.0.0.1:8791`.
 
 - **Wikipedia, medical and repair references:** [library.kiwix.org](https://library.kiwix.org/).
 - After adding files, close the server window and launch again.
@@ -359,7 +366,7 @@ More detail is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Development
 
-VibeKey is Node.js (20.11 or newer) and TypeScript with one runtime dependency, and a page with no build step. `VibeKey.cmd` on Windows and `./VibeKey.command` on macOS build the source when it changed and open the launcher, with `Apps`, `Data` and the rest in the source folder. They use a Node.js unzipped into `Runtime\node\` or `Runtime/node-mac/` before an installed one.
+VibeKey is Node.js (22.13 or newer) and TypeScript with one runtime dependency, and a page with no build step. `VibeKey.cmd` on Windows and `./VibeKey.command` on macOS build the source when it changed and open the launcher, with `Apps`, `Data` and the rest in the source folder. They use a Node.js unzipped into `Runtime\node\` or `Runtime/node-mac/` before an installed one.
 
 ```sh
 npm install

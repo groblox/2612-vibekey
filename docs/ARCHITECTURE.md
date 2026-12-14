@@ -26,6 +26,7 @@ The server and the CLI are thin front ends over one `Engine`. All state is files
 | `core/voice.ts` | Speech to text |
 | `core/picture.ts` | What is in a picture |
 | `core/maps.ts` | Offline maps: the list, resumable downloads, showing them |
+| `core/tiles.ts` | Maps of US states: tiles out of `.mbtiles` files, joining them, the search list |
 | `core/viewapp.ts` | Shared by `voice.ts` and `picture.ts`: is the package behind a page complete, and where its files go |
 | `core/convert.ts` | Files into other formats: which tool does what, and running it |
 | `core/paths.ts` | Root detection, folder layout, path safety |
@@ -134,12 +135,23 @@ Ports: launcher 4490; isolated static apps 4600–4899 (stable per app, so brows
 
 ## Maps
 
-`maps.ts` reads the folder listing at `download.kiwix.org/zim/maps/`, keeps the newest file per place, and stores the listing in `Data/.vibekey/cache/maps.json` for twelve hours and for when there is no internet. File names from the listing and from requests must match one strict pattern.
+There are two sources. Countries and larger areas are Kiwix's `.zim` files; US states are Geofabrik's `.mbtiles` (vector tiles in the Shortbread layers, one SQLite file per state).
+
+**Countries.** `maps.ts` reads the folder listing at `download.kiwix.org/zim/maps/`, keeps the newest file per place, and stores the listing in `Data/.vibekey/cache/maps.json` for twelve hours and for when there is no internet. File names from the listing and from requests must match one strict pattern.
 
 - A download goes to `<file>.zim.part` and continues with a `Range` request. A broken connection is tried again up to five times in a row without progress; stopping keeps the part. The SHA-256 published beside the file is fetched first and compared at the end, then the file gets its real name. Older editions of the place are deleted after that.
 - **Open** runs its own `kiwix-serve` with only the maps, on a free port, without a window. It is started again on the same port when there is a new map, and ended before a map is deleted or Kiwix is changed. `--attachToProcess` ends it if VibeKey is killed.
 - Once a map was opened, the packaged program does not end with its window, as with web apps: the map may still be in use in the browser.
 - The Kiwix entry of the catalog is separate and serves everything in `Data/kiwix/` on port 8791.
+
+**US states.**
+
+- The list is part of the program (`STATES`), so it needs no internet. The file is named after its `Last-Modified` time, because Geofabrik makes new ones every day. `If-Range` keeps a continued download from mixing two editions. No checksum is published; SQLite's own page count is compared with the size. After four months an update is offered.
+- Alaska is left out: it crosses the date line, so its file holds a band around the whole earth, 28 GB.
+- `tiles.ts` reads the files with `node:sqlite`, which is why Node.js 22.13 is needed. Where several states have the same tile, their layers are joined into one.
+- The search list is made after the download, in about 12 seconds for Alabama, and kept beside the map as `<map>.search` (SQLite FTS5, about a seventh of the map's size). If it is missing, it is made when someone searches. Work is done in small steps so that the launcher keeps answering.
+- `map.html` shows them with MapLibre. It holds `/api/window` open, so the packaged program stays until the map is closed.
+- `ui/vendor/` holds MapLibre, two styles and the icons of VersaTiles, and Noto Sans for Latin letters (3.6 MB). `node scripts/vendor-map.mjs` renews it. Versions are at the top of that script.
 
 ## Convert files
 
@@ -178,6 +190,7 @@ Served by `server.ts`. Every `POST` needs the header `X-VibeKey: 1`.
 | GET | `/api/maps` | Places, maps here, parts of maps, free space, and the running download. `?fresh` fetches the list again |
 | POST | `/api/map-get/<place>` | Download or continue. Starts a job |
 | POST | `/api/map-open/<file>`, `/api/map-delete/<file>` | |
+| GET | `/api/map-states`, `/api/map-tile/<z>/<x>/<y>`, `/api/map-search?q=` | For `map.html`: the states here, their tiles, and what is called this |
 | GET, POST | `/api/convert` | The table of formats; or `?name=&to=` with the file as the body, which starts a job with `made` |
 | GET | `/api/converted/<name>` | Download a result |
 | POST | `/api/open-converted` | Show the results folder |
@@ -207,6 +220,8 @@ No framework and no build step.
 | `dom.js` | Helpers shared by the pages |
 | `convert.js` | The Convert files page |
 | `maps.js` | The Maps page |
+| `map.html`, `map.js`, `map.css` | The map of the states, a page of its own |
+| `vendor/` | MapLibre, map styles, icons and letters, copied in by `scripts/vendor-map.mjs` |
 | `picture.js` | The Picture ID page |
 | `voice.js` | Recording, decoding to WAV, paragraphs and subtitles for the Voice to text page |
 | `theme.js` | Sets light or dark before the first paint. Follows the system until a choice is stored in the browser |
