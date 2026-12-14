@@ -1,6 +1,6 @@
 # Handoff
 
-State of VibeKey as of **2026-12-13**, with everything merged. Version 1.2.0 is released for Windows; the newest Mac program is still 1.0.0. For whoever picks this up next, person or coding agent.
+State of VibeKey as of **2026-12-13**, with everything merged. Version 1.3.0 is released for Windows; the newest Mac program is still 1.0.0. For whoever picks this up next, person or coding agent.
 
 ## Start here
 
@@ -17,8 +17,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 
 ## Where things stand
 
-- Release 1.0.0 ends at PR #24 and holds both programs. Release 1.1.0 adds Picture ID and Maps and was built on the development PC, so it holds only the Windows program; so does 1.2.0, which adds maps of single US states. The Mac one has to be built on a Mac, and GitHub's free minutes were used up.
-- Not released yet: what apps run on (Java, Node.js, uv, a PDF reader) is installed with them (#32).
+- Release 1.0.0 ends at PR #24 and holds both programs. Release 1.1.0 adds Picture ID and Maps and was built on the development PC, so it holds only the Windows program; so do 1.2.0, which adds maps of single US states, and 1.3.0, which installs what apps run on (#32) along with them. The Mac one has to be built on a Mac, and GitHub's free minutes were used up.
 - Catalogs: 36 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
 - The repository is private.
 
@@ -150,8 +149,8 @@ Roughly in order of how much they would hurt.
 
 ## Possible next steps
 
-- The Mac program of 1.2.0: when GitHub's minutes are back, ask the owner, start the workflow by hand on `main` with `downloads`, try the result, and add it to the release (`gh release upload`).
-- Next release: raise the version in `package.json` and push a tag such as `v1.3.0`. CI builds and tests both programs and attaches them to a GitHub release. To release by hand without starting a run, put `[skip ci]` in the message of the commit that gets the tag.
+- The Mac program of 1.3.0: when GitHub's minutes are back, ask the owner, start the workflow by hand on `main` with `downloads`, try the result, and add it to the release (`gh release upload`).
+- Next release: raise the version in `package.json` and push a tag such as `v1.4.0`. CI builds and tests both programs and attaches them to a GitHub release. To release by hand without starting a run, put `[skip ci]` in the message of the commit that gets the tag.
 - Countries from Geofabrik too, for their better search and to make Kiwix unnecessary for maps: it has the same files for other countries. Letters other than Latin would have to be added to `ui/vendor/fonts/`.
 - Searching for a house number: the map files have the numbers without their street.
 - A species model behind Picture ID for plants and animals.
