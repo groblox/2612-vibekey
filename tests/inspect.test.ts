@@ -65,21 +65,20 @@ describe('add-github auto-detection', () => {
   it('prefers `npm start` when present', async () => {
     add({ files: { 'package.json': JSON.stringify({ scripts: { start: 'node server.js' } }) } });
     const r = await inspectGithub(gh(), 'acme/widget');
-    expect(r.manifest).toMatchObject({ launch: { kind: 'command', command: 'npm', args: ['start'] } });
+    expect(r.manifest).toMatchObject({ needs: ['nodejs'], launch: { kind: 'command', command: 'npm', args: ['start'] } });
   });
 
   it('detects a Python project with a console script (uv run)', async () => {
     add({ files: { 'pyproject.toml': '[project]\nname="widget"\n\n[project.scripts]\nwidget-web = "widget.main:main"\n' }, releases: [{ tag: 'v0.1', assets: [] }] });
     const r = await inspectGithub(gh(), 'acme/widget');
     expect(r.detection.kind).toBe('python');
-    expect(r.manifest).toMatchObject({ type: 'github-repo', track: 'release', launch: { kind: 'command', command: 'uv', args: ['run', 'widget-web'] } });
+    expect(r.manifest).toMatchObject({ type: 'github-repo', track: 'release', needs: ['uv'], setup: [{ command: 'uv', args: ['sync'] }], launch: { kind: 'command', command: 'uv', args: ['run', 'widget-web'] } });
   });
 
   it('detects plain Python scripts and static HTML apps', async () => {
     add({ files: { 'main.py': 'print(1)', 'requirements.txt': 'flask' } });
     const py = await inspectGithub(gh(), 'acme/widget');
-    expect(py.manifest).toMatchObject({ launch: { kind: 'command', command: 'python', args: ['main.py'] } });
-    expect(py.warnings.join(' ')).toMatch(/requirements/);
+    expect(py.manifest).toMatchObject({ needs: ['uv'], launch: { kind: 'command', command: 'uv', args: ['run', '--with-requirements', 'requirements.txt', 'main.py'] } });
     mock.repos.clear();
     add({ files: { 'index.html': '<html>', 'style.css': '' } });
     const web = await inspectGithub(gh(), 'acme/widget');

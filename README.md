@@ -40,7 +40,8 @@ To share one drive between Windows and Mac, format it **exFAT**. Some Mac apps c
 
 - **git**. Without it, repository packages are downloaded as archives.
 - A **GitHub sign-in**. GitHub allows 60 anonymous requests an hour; run `gh auth login`, or set `GITHUB_TOKEN`, to raise that. Private repositories need it.
-- **Node.js**, only for tools that are Node programs themselves: Jardin needs 22.18 and the thermal printer tool 22.13.
+
+Some apps run on other software: Java, Node.js, Python, FFmpeg or a PDF reader. You do not install it yourself. VibeKey puts its own copy in the portable folder along with the first app that needs it, and leaves anything already on your computer alone.
 
 ### Moving from a source folder
 
@@ -58,7 +59,7 @@ Do this **while you still have power and internet**, on **each operating system*
    - **AI models** (`.gguf` files) into `Data/llama-cpp/`. See [Local AI](#local-ai-llamacpp).
    - **Books and manuals** into calibre.
    - **Firmware** for any radio or board you might need to flash.
-4. Finish the one-off steps in [What's in the catalog](#whats-in-the-catalog): Java, `uv`, Arduino board packages and so on.
+4. Finish the one-off steps in [What's in the catalog](#whats-in-the-catalog): maps, AI models, Arduino board packages and so on.
 5. **Disconnect the network and launch each tool once.** This is the only real proof it works offline.
 
 Also keep in mind that a laptop and a small battery or power station go much further than a desktop with a large graphics card.
@@ -72,6 +73,7 @@ Also keep in mind that a laptop and a small battery or power station go much fur
 | Button | What it does |
 |---|---|
 | Install | Download, verify and unpack the latest version |
+| Add Java (or similar) | Shown when something the app runs on is missing, for example because an older VibeKey installed the app |
 | Launch | Start it. Web tools open in your browser; command-line tools open a terminal |
 | Update | Shown when a newer version is available |
 | Open folder | Show the installed files |
@@ -94,26 +96,41 @@ Also keep in mind that a laptop and a small battery or power station go much fur
 | Offline maps, reference | [Kiwix](https://kiwix.org) | W M | Download `.zim` files |
 | Books and manuals | [calibre](https://calibre-ebook.com) | W M | Add your books |
 | Search many PDFs | [dnGrep](https://github.com/dnGrep/dnGrep) | W | Nothing |
-| Search many PDFs | [ripgrep-all](https://github.com/phiresky/ripgrep-all) | M | `brew install poppler` |
-| Recover files | [PhotoRec](https://www.cgsecurity.org/wiki/PhotoRec) | W M | Nothing (Mac: Rosetta) |
-| Repair partitions | [TestDisk](https://www.cgsecurity.org/wiki/TestDisk) | W M | Nothing (Mac: Rosetta) |
+| Search many PDFs | [ripgrep-all](https://github.com/phiresky/ripgrep-all) | M | Nothing |
+| Recover files | [PhotoRec](https://www.cgsecurity.org/wiki/PhotoRec) | W M | Nothing (Mac: launch it once, for Rosetta) |
+| Repair partitions | [TestDisk](https://www.cgsecurity.org/wiki/TestDisk) | W M | Nothing (Mac: launch it once, for Rosetta) |
 | Local AI chat | [llama.cpp](https://github.com/ggml-org/llama.cpp) | W M | Download a model |
 | Speech to text | [Parakeet](https://huggingface.co/moondream/parakeet-ultra) with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | W M | Nothing |
 | Trace a broken link | [Trippy](https://github.com/fujiapple852/trippy) | W M | Nothing; usually needs administrator rights |
 | Watch a connection | [gping](https://github.com/orf/gping) | W M | Nothing |
-| Scan the local network | [Angry IP Scanner](https://github.com/angryip/ipscan) | W M | Windows: install Java |
+| Scan the local network | [Angry IP Scanner](https://github.com/angryip/ipscan) | W M | Nothing |
 | Program boards | [Arduino IDE](https://github.com/arduino/arduino-ide) | W M | Install board packages and libraries (they stay on the computer, not the drive) |
 | Flash ESP32 / ESP8266 | [esptool](https://github.com/espressif/esptool) | W M | Keep firmware files |
 | MeshCore radios | [MeshCore Open](https://github.com/zjs81/meshcore-open) | W M | Pair and test your radio |
-| MeshCore from a terminal | [MeshCore CLI](https://github.com/meshcore-dev/meshcore-cli) | W M | Install [`uv`](https://docs.astral.sh/uv/) and launch once |
+| MeshCore from a terminal | [MeshCore CLI](https://github.com/meshcore-dev/meshcore-cli) | W M | Pair and test your radio |
 | Meshtastic radios | [Meshtastic Web](https://github.com/meshtastic/web) | W M | Use Chrome or Edge for USB and Bluetooth |
 
 ### Your own tools ("My tools", also in Power Kit)
 
 | Tool | OS | Notes |
 |---|---|---|
-| Jardin | W M | Garden planner. Needs Node.js 22.18. Planning works offline; Home Assistant features need your home network |
+| Jardin | W M | Garden planner. Planning works offline; Home Assistant features need your home network |
 | Thermal Printer | W | `tprint` command and MCP server for an EPSON TM-T20II. Private repository, so sign in with `gh` first |
+
+### What other apps run on
+
+Installed along with the first app that needs it, and updated like any other app (**Check for updates**, then **Update**). It cannot be uninstalled while an app uses it. When the last of those is gone, VibeKey tells you and leaves it to you.
+
+| Software | OS | Used by | Download |
+|---|---|---|---|
+| [Java](https://adoptium.net) 25 (Temurin) | W M | Angry IP Scanner on Windows | 56 MB |
+| [Node.js](https://nodejs.org) 26 | W M | Jardin, Thermal Printer, Node apps you add from GitHub | 40 to 55 MB |
+| [uv](https://docs.astral.sh/uv/) | W M | GPStitch, MeshCore CLI, Python apps you add from GitHub. It also fetches Python | 16 MB, and about 100 MB for Python |
+| FFmpeg | W M | GPStitch | 110 MB |
+| [Xpdf tools](https://www.xpdfreader.com) 4.06 | M | ripgrep-all | 15 MB |
+| ripgrep, Pandoc | W M | ripgrep-all | 45 MB |
+
+Xpdf is fixed to the version named here, and changes with VibeKey itself. **Rosetta** is the exception: only Apple may supply it. On an Apple silicon Mac, the first launch of PhotoRec or TestDisk asks Apple's own installer for it, in the terminal window, so do that while online.
 
 ### General tools
 
@@ -229,7 +246,7 @@ Open **Convert files** on the left, choose or drop in files, and pick what each 
 2. Run **PhotoRec** first. It only reads the damaged drive. Save the recovered files to a **different** drive with enough space.
 3. Run **TestDisk** only after you have what you can. It repairs partition tables and boot sectors, which **writes to the disk**.
 
-Both ask for administrator rights on Windows. On a Mac they offer `sudo`, and Apple Silicon needs Rosetta. Read the [official guides](https://www.cgsecurity.org/wiki/Main_Page) before changing anything.
+Both ask for administrator rights on Windows. On a Mac they offer `sudo`, and Apple silicon needs Rosetta, which the first launch offers to install. Read the [official guides](https://www.cgsecurity.org/wiki/Main_Page) before changing anything.
 
 A drive that clicks, disappears or takes minutes to respond is failing physically. Software makes that worse; get it imaged or professionally recovered.
 
@@ -239,7 +256,7 @@ calibre keeps its library in `Data/calibre/library/` and its settings in `Data/c
 
 ### Jardin and the thermal printer
 
-Both install from their `main` branch and run their setup with `npm`.
+Both install from their `main` branch and run their setup with VibeKey's own Node.js.
 
 - **Jardin** opens at `http://127.0.0.1:8793` with a sample garden. Its data is in `Data/jardin/garden/`, separate from any other copy of Jardin you run.
 - **Thermal Printer:** **Launch** shows the printer's status. It does not register the MCP server with any assistant.
@@ -274,7 +291,7 @@ VibeKeyFiles/
 
 **To back up or move**, copy the program and `VibeKeyFiles` with the launcher closed.
 
-**Your data.** Tools that accept a data location are pointed at `Data/<id>/`: Kiwix, llama.cpp, calibre, LibreOffice, PhotoRec, TestDisk, Jardin and the thermal printer. Updating, rolling back and uninstalling leave `Data/` alone; only `vibekey remove <id> --purge` deletes it. Settings a tool insists on keeping in its own folder (Flow Launcher's `UserData/`) follow it through updates and rollbacks, wait in `Data/<id>/.persist/` after an uninstall, and return with the next install. Other tools keep settings wherever they normally would.
+**Your data.** Tools that accept a data location are pointed at `Data/<id>/`: Kiwix, llama.cpp, calibre, LibreOffice, PhotoRec, TestDisk, Jardin and the thermal printer. Updating, rolling back and uninstalling leave `Data/` alone, apart from a `.cache` folder that only holds what an install fetches again; only `vibekey remove <id> --purge` deletes it. Settings a tool insists on keeping in its own folder (Flow Launcher's `UserData/`) follow it through updates and rollbacks, wait in `Data/<id>/.persist/` after an uninstall, and return with the next install. Other tools keep settings wherever they normally would.
 
 ### `config.json`
 

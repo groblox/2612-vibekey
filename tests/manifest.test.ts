@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CATEGORIES, assertManifest, isExternalReference, validateManifest } from '../src/core/manifest.js';
+import { CATEGORIES, assertManifest, isExternalReference, validateManifest, forPlatform } from '../src/core/manifest.js';
 import { programDir } from '../src/core/paths.js';
 
 const base = { id: 'demo', name: 'Demo', description: 'd', category: 'AI & Dev' };
@@ -90,15 +90,15 @@ describe('PackageManifest validation', () => {
 describe('shipped catalogs', () => {
   const load = (name: string) => JSON.parse(fs.readFileSync(path.join(programDir(), 'Catalog', name), 'utf8')) as { entries: unknown[] };
 
-  it('starter catalog: 32 valid, unique entries across every category', () => {
+  it('starter catalog: 36 valid, unique entries across every category', () => {
     const { entries } = load('starter.json');
-    expect(entries).toHaveLength(32);
+    expect(entries).toHaveLength(36);
     const parsed = entries.map(assertManifest);
-    expect(new Set(parsed.map((m) => m.id)).size).toBe(32);
+    expect(new Set(parsed.map((m) => m.id)).size).toBe(36);
     expect(new Set(parsed.map((m) => m.category))).toEqual(new Set(CATEGORIES));
     for (const m of parsed) {
       expect(m.type).not.toBe('local-app');
-      expect(['github-release', 'github-repo', 'github-installer', 'download'].includes(m.type)).toBe(true);
+      expect(['github-release', 'github-repo', 'github-installer', 'download', 'download-list'].includes(m.type)).toBe(true);
       expect(m.license, `${m.id} license`).toBeTruthy();
     }
   });
@@ -109,6 +109,18 @@ describe('shipped catalogs', () => {
     expect(parsed.every((m) => m.type === 'github-repo' && m.repo.startsWith('groblox/'))).toBe(true);
     const starter = new Set(load('starter.json').entries.map((e) => (e as { id: string }).id));
     expect(parsed.filter((m) => starter.has(m.id))).toEqual([]);
+  });
+
+  it('everything an app runs on is in the starter catalog, for every system the app is for', () => {
+    const starter = load('starter.json').entries.map(assertManifest);
+    for (const m of [...starter, ...load('mine.json').entries.map(assertManifest)]) {
+      for (const [platform, arch] of [['win32', 'x64'], ['darwin', 'arm64'], ['darwin', 'x64']] as const) {
+        for (const need of forPlatform(m, platform, arch)?.needs ?? []) {
+          const there = starter.find((s) => s.id === need);
+          expect(there && forPlatform(there, platform, arch)?.launch?.kind, `${m.id} needs ${need} on ${platform}-${arch}`).toBe('exe');
+        }
+      }
+    }
   });
 
   it('examples catalog: wraps Ben’s local vibe-coded projects as local-app entries', () => {

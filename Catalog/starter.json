@@ -121,13 +121,16 @@
     {
       "id": "gpstitch",
       "name": "GPStitch",
-      "description": "Web UI for creating video overlays from GPS telemetry — GoPro, DJI drone (SRT), GPX and FIT. Python app: needs uv and FFmpeg on PATH.",
+      "description": "Web UI for creating video overlays from GPS telemetry: GoPro, DJI drone (SRT), GPX and FIT.",
       "category": "Maps & 3D",
       "type": "github-repo",
       "repo": "Romancha/GPStitch",
       "track": "release",
       "method": "zipball",
-      "launch": { "kind": "command", "command": "uv", "args": ["run", "gpstitch"]},
+      "setup": [{ "command": "uv", "args": ["sync"] }],
+      "needs": ["uv", "ffmpeg"],
+      "env": { "UV_PROJECT_ENVIRONMENT": "{cache}/venv" },
+      "launch": { "kind": "command", "command": "uv", "args": ["run", "gpstitch", "--host", "127.0.0.1"], "console": true },
       "homepage": "https://github.com/Romancha/GPStitch",
       "license": "GPL-3.0",
       "tags": ["gps", "dji", "telemetry", "overlay", "python"]
@@ -267,22 +270,20 @@
     {
       "id": "ripgrep-all",
       "name": "ripgrep-all (PDF search)",
-      "description": "Search many PDFs, Office files and archives at once from a terminal: rga \"solar panel\" ~/Documents. PDFs need pdftotext first (brew install poppler), so set that up while you have internet.",
+      "description": "Search many PDFs, Office files and archives at once from a terminal: rga \"solar panel\" ~/Documents.",
       "category": "Productivity",
       "type": "github-release",
       "repo": "phiresky/ripgrep-all",
       "asset": { "pattern": "ripgrep_all-*-aarch64-apple-darwin.tar.gz" },
-      "launch": { "kind": "exe", "path": "**/rga", "args": ["--help"], "console": true},
+      "needs": ["ripgrep", "xpdf", "pandoc"],
+      "launch": { "kind": "exe", "path": "**/rga", "args": ["--help"], "console": true },
       "homepage": "https://github.com/phiresky/ripgrep-all",
       "license": "AGPL-3.0",
       "tags": ["pdf", "search", "documents", "cli", "power-kit"],
-      "offlineNote": "Run brew install poppler while online; without it PDFs are not searched.",
+      "offlineNote": "Nothing: it works offline as installed.",
       "platforms": {
         "darwin-arm64": {},
-        "darwin-x64": {
-          "asset": { "pattern": "ripgrep_all-*-x86_64-apple-darwin.tar.gz" },
-          "launch": { "kind": "exe", "path": "**/rga", "args": ["--help"], "console": true}
-        }
+        "darwin-x64": { "asset": { "pattern": "ripgrep_all-*-x86_64-apple-darwin.tar.gz" }, "launch": { "kind": "exe", "path": "**/rga", "args": ["--help"], "console": true } }
       }
     },
     {
@@ -364,7 +365,7 @@
     {
       "id": "angry-ip-scanner",
       "name": "Angry IP Scanner",
-      "description": "Scan your local network to see which devices are up and which ports they have open. The Windows build needs Java installed.",
+      "description": "Scan your local network to see which devices are up and which ports they have open.",
       "category": "Network",
       "type": "github-release",
       "repo": "angryip/ipscan",
@@ -373,9 +374,9 @@
       "homepage": "https://angryip.org",
       "license": "GPL-2.0",
       "tags": ["network", "scanner", "lan", "power-kit"],
-      "offlineNote": "On Windows, install Java while you are online.",
+      "offlineNote": "Nothing: it works offline as installed. On Windows its settings stay on the computer, not this drive.",
       "platforms": {
-        "win32": {},
+        "win32": { "needs": ["java"] },
         "darwin-arm64": { "asset": { "pattern": "ipscan-*-macArm64.zip" }, "launch": { "kind": "exe", "path": "**/*.app" } },
         "darwin-x64": { "asset": { "pattern": "ipscan-*-macX86.zip" }, "launch": { "kind": "exe", "path": "**/*.app" } }
       }
@@ -446,17 +447,20 @@
     {
       "id": "meshcore-cli",
       "name": "MeshCore CLI",
-      "description": "Command-line control of MeshCore companion radios and repeaters. Python app: needs uv on PATH; launch it once while online so uv can fetch its dependencies.",
+      "description": "Command-line control of MeshCore companion radios and repeaters.",
       "category": "Radio & Hardware",
       "type": "github-repo",
       "repo": "meshcore-dev/meshcore-cli",
       "track": "release",
       "method": "zipball",
-      "launch": { "kind": "command", "command": "uv", "args": ["run", "meshcli"], "console": true},
+      "setup": [{ "command": "uv", "args": ["sync"] }],
+      "needs": ["uv"],
+      "env": { "UV_PROJECT_ENVIRONMENT": "{cache}/venv" },
+      "launch": { "kind": "command", "command": "uv", "args": ["run", "meshcli"], "console": true },
       "homepage": "https://github.com/meshcore-dev/meshcore-cli",
       "license": "MIT",
       "tags": ["meshcore", "lora", "cli", "python", "power-kit"],
-      "offlineNote": "Needs uv installed. Launch it once while online so it can fetch its Python packages."
+      "offlineNote": "Pair your radio once and check that messages go through."
     },
     {
       "id": "meshtastic-web",
@@ -870,6 +874,79 @@
           }
         }
       }
+    },
+    {
+      "id": "java",
+      "name": "Java",
+      "description": "Runs programs written in Java. Installed automatically with the apps that need it.",
+      "category": "System & Files",
+      "type": "github-release",
+      "repo": "adoptium/temurin25-binaries",
+      "asset": { "pattern": "OpenJDK25U-jre_x64_windows_hotspot_*.zip" },
+      "env": { "JAVA_HOME": "{app}" },
+      "launch": { "kind": "exe", "path": "bin/java.exe", "args": ["--version"], "console": true },
+      "homepage": "https://adoptium.net",
+      "license": "GPL-2.0",
+      "tags": ["runtime"],
+      "platforms": {
+        "win32": {},
+        "darwin-arm64": { "asset": { "pattern": "OpenJDK25U-jre_aarch64_mac_hotspot_*.tar.gz" }, "launch": { "kind": "exe", "path": "Contents/Home/bin/java", "args": ["--version"], "console": true }, "env": { "JAVA_HOME": "{app}/Contents/Home" } },
+        "darwin-x64": { "asset": { "pattern": "OpenJDK25U-jre_x64_mac_hotspot_*.tar.gz" }, "launch": { "kind": "exe", "path": "Contents/Home/bin/java", "args": ["--version"], "console": true }, "env": { "JAVA_HOME": "{app}/Contents/Home" } }
+      }
+    },
+    {
+      "id": "nodejs",
+      "name": "Node.js",
+      "description": "Runs programs written in JavaScript. Installed automatically with the apps that need it.",
+      "category": "System & Files",
+      "type": "download-list",
+      "list": "https://nodejs.org/dist/latest-v26.x/SHASUMS256.txt",
+      "asset": { "pattern": "node-v*-win-x64.zip" },
+      "env": { "NPM_CONFIG_CACHE": "{cache}/npm-cache" },
+      "launch": { "kind": "exe", "path": "node.exe", "args": ["--version"], "console": true },
+      "homepage": "https://nodejs.org",
+      "license": "MIT",
+      "tags": ["runtime", "npm"],
+      "platforms": {
+        "win32": {},
+        "darwin-arm64": { "asset": { "pattern": "node-v*-darwin-arm64.tar.gz" }, "launch": { "kind": "exe", "path": "bin/node", "args": ["--version"], "console": true } },
+        "darwin-x64": { "asset": { "pattern": "node-v*-darwin-x64.tar.gz" }, "launch": { "kind": "exe", "path": "bin/node", "args": ["--version"], "console": true } }
+      }
+    },
+    {
+      "id": "uv",
+      "name": "uv (Python)",
+      "description": "Runs programs written in Python, and fetches Python itself. Installed automatically with the apps that need it.",
+      "category": "System & Files",
+      "type": "github-release",
+      "repo": "astral-sh/uv",
+      "asset": { "pattern": "uv-x86_64-pc-windows-msvc.zip" },
+      "env": { "UV_CACHE_DIR": "{cache}/packages", "UV_PYTHON_INSTALL_DIR": "{cache}/python", "UV_TOOL_DIR": "{cache}/tools", "UV_PYTHON_PREFERENCE": "only-managed", "UV_PYTHON_INSTALL_REGISTRY": "0", "UV_PYTHON_INSTALL_BIN": "0" },
+      "launch": { "kind": "exe", "path": "uv.exe", "args": ["--version"], "console": true },
+      "homepage": "https://docs.astral.sh/uv/",
+      "license": "Apache-2.0",
+      "tags": ["runtime", "python"],
+      "platforms": {
+        "win32": {},
+        "darwin-arm64": { "asset": { "pattern": "uv-aarch64-apple-darwin.tar.gz" }, "launch": { "kind": "exe", "path": "uv", "args": ["--version"], "console": true } },
+        "darwin-x64": { "asset": { "pattern": "uv-x86_64-apple-darwin.tar.gz" }, "launch": { "kind": "exe", "path": "uv", "args": ["--version"], "console": true } }
+      }
+    },
+    {
+      "id": "xpdf",
+      "name": "Xpdf tools",
+      "description": "Reads the text and pictures out of PDF files. Installed automatically with the apps that need it.",
+      "category": "System & Files",
+      "type": "download",
+      "url": "https://dl.xpdfreader.com/xpdf-tools-mac-4.06.tar.gz",
+      "version": "4.06",
+      "sha256": "c0a2992348c0407356cec39f2f4b2e73705fb77edc852a4e9196e222712451a8",
+      "files": { "bin/pdftotext": "#!/bin/sh\n# Xpdf's pdftotext cannot read a PDF from a pipe, which is how ripgrep-all hands it one.\ncase $(uname -m) in arm64) cpu=binARM ;; *) cpu=bin64 ;; esac\nprogram=$(dirname \"$0\")/../$cpu/pdftotext\n[ \"$1\" = - ] || exec \"$program\" \"$@\"\nshift\npdf=$(mktemp) || exit 1\ntrap 'rm -f \"$pdf\"' EXIT\ncat >\"$pdf\"\n\"$program\" -enc UTF-8 \"$pdf\" \"$@\"\n" },
+      "launch": { "kind": "exe", "path": "bin/pdftotext", "args": ["-v"], "console": true },
+      "homepage": "https://www.xpdfreader.com",
+      "license": "GPL-2.0",
+      "tags": ["runtime", "pdf"],
+      "platforms": { "darwin": {} }
     }
   ]
 }

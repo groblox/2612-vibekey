@@ -11,12 +11,13 @@
       "repo": "groblox/jardin",
       "track": "branch",
       "method": "zipball",
+      "needs": ["nodejs"],
       "setup": [{ "command": "npm", "args": ["ci"] }, { "command": "npm", "args": ["run", "build"] }],
-      "env": { "DATA_DIR": "{data}/garden", "PORT": "8793", "NPM_CONFIG_CACHE": "{data}/npm-cache" },
+      "env": { "DATA_DIR": "{data}/garden", "PORT": "8793" },
       "launch": { "kind": "command", "command": "npm", "args": ["start"], "openUrl": "http://127.0.0.1:8793", "console": true },
       "homepage": "https://github.com/groblox/jardin",
       "tags": ["garden", "planner", "mine", "power-kit"],
-      "offlineNote": "Needs Node.js 22.18 or newer on the computer. Planning works offline; Home Assistant features need your home network."
+      "offlineNote": "Planning works offline; Home Assistant features need your home network."
     },
     {
       "id": "thermal-printer-mcp",
@@ -27,13 +28,14 @@
       "repo": "groblox/thermal-printer-mcp",
       "track": "branch",
       "method": "zipball",
+      "needs": ["nodejs"],
       "setup": [{ "command": "npm", "args": ["ci", "--omit=dev"] }],
-      "env": { "THERMAL_PRINTER_CONFIG": "{data}/config.json", "THERMAL_PRINTER_DATA_DIR": "{data}/log", "NPM_CONFIG_CACHE": "{data}/npm-cache" },
+      "env": { "THERMAL_PRINTER_CONFIG": "{data}/config.json", "THERMAL_PRINTER_DATA_DIR": "{data}/log" },
       "launch": { "kind": "command", "command": "node", "args": ["bin/tprint.mjs", "status"], "console": true },
       "homepage": "https://github.com/groblox/thermal-printer-mcp",
       "license": "MIT",
       "tags": ["printer", "mcp", "mine", "power-kit"],
-      "offlineNote": "Needs Node.js 22.13 or newer and the printer's Windows driver. Private repository: sign in with gh before installing.",
+      "offlineNote": "Needs the printer's Windows driver. Private repository: sign in with gh before installing.",
       "platforms": { "win32": {} }
     }
   ]

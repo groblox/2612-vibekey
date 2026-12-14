@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Engine, findByGlob } from '../dist/core/engine.js';
+import { runCommand } from '../dist/core/proc.js';
 import { serveIsolated } from '../dist/core/staticserve.js';
 import { Pictures } from '../dist/core/picture.js';
 import { transcribe } from '../dist/core/voice.js';
@@ -25,6 +26,8 @@ const PROBES = {
   photorec: ['photorec_win.exe', 'photorec', '/version'],
   testdisk: ['testdisk_win.exe', 'testdisk', '/version'],
 };
+/** Flags that make an app started by a command only say something about itself. */
+const HELP = { gpstitch: '--help', 'meshcore-cli': '-h' };
 const failures = [];
 
 /** The program inside a macOS bundle must have survived extraction with its executable bit. */
@@ -56,6 +59,13 @@ async function startServerApp(m) {
     if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' });
     else process.kill(-child.pid, 'SIGKILL');
   }
+}
+
+/** An app that runs on VibeKey's own copy of something (uv, Node.js): show that it finds that copy. */
+async function runCommandApp(m) {
+  if (!HELP[m.id]) return 'installed';
+  const { stdout } = await runCommand(m.launch.command, [...m.launch.args, HELP[m.id]], { cwd: engine.appDir(m.id), env: engine.appEnv(m.id), timeoutMs: 120_000 });
+  return `runs: ${stdout.trim().split('\n')[0].slice(0, 70)}`;
 }
 
 const SPEECH = 'https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/main/test_wavs/en.wav';
@@ -91,7 +101,7 @@ async function verify(m) {
   if (m.type === 'github-installer') return startServerApp(m);
   const dir = engine.appDir(m.id);
   const l = m.launch;
-  if (l.kind === 'command') return 'installed (needs its own runtime to run)';
+  if (l.kind === 'command') return runCommandApp(m);
   const target = findByGlob(dir, l.path);
   if (!target) throw new Error(`launch target ${l.path} not found`);
   if (l.kind === 'static') {

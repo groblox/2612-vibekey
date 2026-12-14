@@ -98,7 +98,10 @@ function cleanDescription(d: string | null, fallback: string): string {
   return (s || fallback).slice(0, 300);
 }
 
-async function detectRepoKind(gh: GithubClient, repo: string): Promise<{ kind: DetectionKind; reason: string; launch: LaunchSpec; setup?: { command: string; args?: string[] }[]; notes: string[] }> {
+/** uv fetches Python and a project's packages. They go to a fixed place: the program's own folder is moved once it is ready. */
+const PYTHON = { needs: ['uv'], env: { UV_PROJECT_ENVIRONMENT: '{cache}/venv' } };
+
+async function detectRepoKind(gh: GithubClient, repo: string): Promise<{ kind: DetectionKind; reason: string; launch: LaunchSpec; setup?: { command: string; args?: string[] }[]; extra?: Pick<PackageManifest, 'needs' | 'env'>; notes: string[] }> {
   const notes: string[] = [];
   const entries = await gh.listContents(repo, '');
   const names = new Set(entries.filter((e) => e.type === 'file').map((e) => e.name));
@@ -119,21 +122,23 @@ async function detectRepoKind(gh: GithubClient, repo: string): Promise<{ kind: D
       notes.push('package.json has no start/dev script — set launch manually');
       launch = { kind: 'command', command: 'npm', args: ['start'] };
     }
-    return { kind: 'node', reason: 'package.json found (Node.js app)', launch, setup: [{ command: 'npm', args: ['install'] }], notes };
+    return { kind: 'node', reason: 'package.json found (Node.js app)', launch, setup: [{ command: 'npm', args: ['install'] }], extra: { needs: ['nodejs'] }, notes };
   }
   if (names.has('pyproject.toml') || names.has('requirements.txt') || names.has('main.py') || names.has('app.py')) {
     if (names.has('pyproject.toml')) {
       const toml = (await gh.getFileText(repo, 'pyproject.toml')) ?? '';
       const m = /\[project\.scripts\]\s*\n\s*([A-Za-z0-9_.-]+)\s*=/.exec(toml);
-      if (m) return { kind: 'python', reason: `pyproject.toml defines script "${m[1]}"`, launch: { kind: 'command', command: 'uv', args: ['run', m[1]!] }, notes: ['Requires `uv` (https://docs.astral.sh/uv/) on PATH'] };
+      if (m) return { kind: 'python', reason: `pyproject.toml defines script "${m[1]}"`, launch: { kind: 'command', command: 'uv', args: ['run', m[1]!] }, setup: [{ command: 'uv', args: ['sync'] }], extra: PYTHON, notes };
     }
     const entry = names.has('main.py') ? 'main.py' : names.has('app.py') ? 'app.py' : null;
     if (entry) {
-      if (names.has('requirements.txt')) notes.push('requirements.txt present — install dependencies once with `pip install -r requirements.txt`');
-      return { kind: 'python', reason: `${entry} found (Python app)`, launch: { kind: 'command', command: 'python', args: [entry] }, notes };
+      const run = ['run', ...(names.has('requirements.txt') ? ['--with-requirements', 'requirements.txt'] : [])];
+      // Reporting a version already fetches Python and the listed packages, so the first launch needs no internet.
+      const setup = [{ command: 'uv', args: [...run, 'python', '--version'] }];
+      return { kind: 'python', reason: `${entry} found (Python app)`, launch: { kind: 'command', command: 'uv', args: [...run, entry] }, setup, extra: PYTHON, notes };
     }
     notes.push('Python project without a recognised entry point — set launch manually');
-    return { kind: 'python', reason: 'Python project metadata found', launch: { kind: 'command', command: 'python', args: ['-m', slug(repo.split('/')[1]!).replace(/-/g, '_')] }, notes };
+    return { kind: 'python', reason: 'Python project metadata found', launch: { kind: 'command', command: 'uv', args: ['run', 'python', '-m', slug(repo.split('/')[1]!).replace(/-/g, '_')] }, extra: PYTHON, notes };
   }
   if (names.has('index.html')) {
     return { kind: 'static-web', reason: 'index.html at repo root (static web app)', launch: { kind: 'static', path: 'index.html' }, notes };
@@ -241,6 +246,7 @@ export async function inspectGithub(gh: GithubClient, input: string): Promise<In
       method: 'auto',
       ...(k.setup ? { setup: k.setup } : {}),
       launch: k.launch,
+      ...k.extra,
     };
     warnings.push(...k.notes);
     if (k.setup) warnings.push(`Install runs: ${k.setup.map((s) => [s.command, ...(s.args ?? [])].join(' ')).join(' && ')} — review before installing.`);

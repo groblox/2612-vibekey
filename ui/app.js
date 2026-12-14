@@ -73,6 +73,10 @@ async function refresh() {
 const apps = () => state.data?.apps ?? [];
 const byId = (id) => apps().find((a) => a.id === id);
 const hasUpdate = (a) => !!a.installed && a.update?.available === true;
+/** The apps this one runs on: they are installed with it. */
+const needs = (a) => (a.manifest.needs ?? []).map(byId).filter(Boolean);
+const needsMissing = (a) => needs(a).filter((n) => !n.installed);
+const named = (list) => list.map((n) => n.manifest.name).join(', ');
 const inKit = (a) => (a.manifest.tags ?? []).includes('power-kit');
 const IN_VIEW = { favorites: (a) => a.pinned, installed: (a) => !!a.installed, discover: (a) => a.inCatalog, kit: inKit, updates: hasUpdate };
 const inView = () => apps().filter(IN_VIEW[state.view]);
@@ -200,9 +204,12 @@ const actButton = (a, act, label, glyph, onclick, style = '', disabled = false) 
 /** Install, Launch and Update: the same on a card and on the app's page. */
 function mainActions(a, size = '') {
   const busy = state.jobs.has(a.id);
+  const lacking = a.installed ? needsMissing(a) : [];
   if (!a.installed) return [actButton(a, 'install', 'Install', 'download', () => startJob(a, 'install'), size || 'primary', busy)];
   return [
     actButton(a, 'launch', 'Launch', 'play', () => launch(a), size || 'primary', busy),
+    // Installing again adds what it runs on; that can be missing when the app came with an older VibeKey.
+    lacking.length ? actButton(a, 'install', `Add ${named(lacking)}`, 'download', () => startJob(a, 'install'), size, busy) : null,
     hasUpdate(a) ? actButton(a, 'update', 'Update', 'updates', () => startJob(a, 'update'), size, busy) : null,
   ];
 }
@@ -244,7 +251,8 @@ function paintJob(block, { progress: p }) {
   if (pct == null) bar.removeAttribute('aria-valuenow');
   else bar.setAttribute('aria-valuenow', pct);
   const what = PHASES[p?.phase] ?? 'Starting';
-  $('.job-text', block).textContent = pct == null ? `${what}${p?.phase === 'setup' && p.message ? `: ${p.message}` : ''}…` : `${what}, ${pct}% of ${fmtBytes(p.total)}`;
+  const of = p?.part ? `${p.part}: ` : '';
+  $('.job-text', block).textContent = pct == null ? `${of}${what}${p?.phase === 'setup' && p.message ? `: ${p.message}` : ''}…` : `${of}${what}, ${pct}% of ${fmtBytes(p.total)}`;
 }
 
 function headline() {
@@ -359,6 +367,7 @@ function renderApp(a) {
   const opens = m.launch?.console ? 'It opens in a terminal window.' : ['static', 'url'].includes(m.launch?.kind) || m.launch?.openUrl ? 'It opens in your browser.' : null;
   const notes = [
     m.offlineNote && para('Offline.', m.offlineNote),
+    needs(a).length > 0 && para('Runs on.', `${named(needs(a))}. ${!on ? 'Installed along with it.' : needsMissing(a).length ? `Not installed here yet: ${named(needsMissing(a))}.` : 'VibeKey keeps its own copy, beside the apps.'}`),
     opens && para('Launching.', opens),
     on && para('Files.', 'The program is in ', el('code', { text: on.path }), on.method === 'reference' ? '. VibeKey links to that folder and does not change it.' : [m.models ? ' and its models are in ' : ' and its data is in ', el('code', { text: `Data/${a.id}${m.models ? '/models' : ''}` }), m.models ? '. Uninstalling deletes both.' : '. Uninstalling keeps the data.']),
     ...(on?.warnings ?? []).map((w) => para('Note.', w)),

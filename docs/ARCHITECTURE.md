@@ -66,6 +66,7 @@ An installed app keeps a copy of its manifest in `.vibekey.json`, so it can stil
 
 ## Install pipeline
 
+0. Install what it `needs` (Java, Node.js, uv…), if that is not here yet.
 1. **Resolve** the version (table below).
 2. **Build** into `Apps/.staging/<id>-<random>/`: download, verify size and SHA-256 (size only, with a warning, if no checksum is published or pinned), unpack, or fetch the repository and run `setup`.
 3. Copy `persist` paths into the new one, from the current install or, after an uninstall, from `Data/<id>/.persist/`.
@@ -81,6 +82,7 @@ Downloads have no overall time limit; they stop after 60 seconds without data. O
 | `github-repo`, releases | release tag | the tag differs |
 | `github-repo`, branch | `branch@sha7` | the commit differs |
 | `download` | `version` in the manifest | the **catalog's** version differs from the installed one |
+| `download-list` | highest version in the project's checksum list | the version differs |
 | `github-installer` | release tag | the tag differs |
 | `local-app` | n/a | never |
 
@@ -89,6 +91,10 @@ Unpacking depends on the file name: `.zip`, `.tar`, `.tar.gz`; `.tar.bz2` (turne
 **Models** (`models.ts`) are put in `Data/<id>/models/` before the program is swapped in, so "installed" means it works offline. They are verified, copied from another app's folder, or downloaded. Looking is read-only, limited to known folders, six levels and 20,000 entries each. Health compares sizes; an install compares hashes and repairs.
 
 **Rollback** swaps the current and `.rollback` folders, so running it again goes forward. `persist` paths are exchanged between the two: the newest stay in use and the older copy stays in `.rollback`. For git installs it moves to the previous commit instead.
+
+**Needs.** What an app runs on is an installed package of its own, shared by all apps that name it. `appEnv` puts its program's folder first on `PATH` and applies its `env`, for setup as well as launch, so nothing on the computer is used or changed. `needs` is read from the catalog rather than from the copy made at install: apps installed before an entry gained it only show **Add …** on their page. Remove refuses while another installed app names the package.
+
+Python apps run through uv. Its Python, its package cache and each app's environment are in `Data/<id>/.cache`, `.cache-mac` or `.cache-mac-intel`: systems share `Data/` but cannot share those. When the portable folder has moved, uv rebuilds the environment from its cache at the next launch, without internet.
 
 **Remove** refuses while one of the app's programs is running (Windows: an `.exe` that cannot be opened for writing). It moves the folder into staging in one step before deleting, so a failure never leaves half an app. `Data/<id>/` is kept unless purging, and `persist` paths go to `Data/<id>/.persist/`.
 
@@ -110,6 +116,7 @@ Unpacking depends on the file name: `.zip`, `.tar`, `.tar.gz`; `.tar.bz2` (turne
 - The environment is the launcher's own, plus `VIBEKEY_*`, plus the manifest's `env`.
 - `workdir: "data"` starts the program in `Data/<id>/`, and an argument such as `*.zim` becomes the matching file names.
 - On a Mac, console programs run through a generated `Data/<id>/launch.command`, because Terminal does not inherit the environment. Only variables that differ from the launcher's are written into it, so tokens are not saved.
+- Such a script for an Intel-only program on Apple silicon first checks for Rosetta and, if it is missing, starts Apple's installer for it.
 - On Windows, console programs run via `start … cmd /k`, which also raises the administrator prompt for programs that ask for it. That window keeps the app folder busy until it is closed.
 
 Ports: launcher 4490; isolated static apps 4600–4899 (stable per app, so browser storage persists); Kiwix 8791, llama.cpp 8792, Jardin 8793.

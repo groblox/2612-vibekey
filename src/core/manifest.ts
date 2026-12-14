@@ -54,11 +54,18 @@ interface BaseManifest {
   tags?: string[];
   /** Relative paths inside the app folder that must survive updates (copied old -> new). */
   persist?: string[];
-  /** Extra variables for setup and launch; `{app}`, `{data}`, `{root}` (and `{home}` for installers) are expanded. */
+  /** Extra variables for setup and launch; `{app}`, `{data}`, `{cache}`, `{root}` (and `{home}` for installers) are expanded. */
   env?: Record<string, string>;
   launch?: LaunchSpec;
   /** What this tool still needs (downloads, sign-ins, data) before it works with no internet. */
   offlineNote?: string;
+  /**
+   * Ids of other packages this one runs on (Java, Node.js). They are installed first, stay installed packages of
+   * their own, and for setup and launch their programs are on PATH and their `env` applies.
+   */
+  needs?: string[];
+  /** Small text files to add to a downloaded program, such as a script that adapts it. `#!` makes one executable. */
+  files?: Record<string, string>;
   /** Installed along with the program: copied from this computer when it already has them, else downloaded. */
   models?: ModelSpec[];
   /**
@@ -70,7 +77,7 @@ interface BaseManifest {
 
 export const PLATFORM_KEYS = ['win32', 'darwin', 'darwin-arm64', 'darwin-x64'] as const;
 export type PlatformKey = (typeof PLATFORM_KEYS)[number];
-const VARIANT_FIELDS = ['repo', 'asset', 'launch', 'persist', 'setup', 'sha256', 'stripTopLevel', 'gunzip', 'offlineNote', 'script', 'env', 'runtime', 'venv', 'url', 'version'] as const;
+const VARIANT_FIELDS = ['repo', 'asset', 'launch', 'persist', 'setup', 'sha256', 'stripTopLevel', 'gunzip', 'offlineNote', 'script', 'env', 'runtime', 'venv', 'url', 'version', 'needs', 'files'] as const;
 export type PlatformVariant = Partial<Record<(typeof VARIANT_FIELDS)[number], unknown>>;
 
 export interface GithubReleaseManifest extends BaseManifest {
@@ -124,13 +131,25 @@ export interface DownloadManifest extends BaseManifest {
   saveAs?: string;
 }
 
+/**
+ * A project outside GitHub that publishes a `sha256sum` list beside its downloads, always at the same address.
+ * The newest version is whatever the list names, so this one updates by itself.
+ */
+export interface DownloadListManifest extends BaseManifest {
+  type: 'download-list';
+  list: string;
+  /** Name of the file to fetch from the list's folder; the one `*` stands for the version. */
+  asset: { pattern: string };
+  stripTopLevel?: boolean;
+}
+
 export interface LocalAppManifest extends BaseManifest {
   type: 'local-app';
   source: { path: string } | { url: string };
   mode?: 'reference' | 'copy';
 }
 
-export type PackageManifest = GithubReleaseManifest | GithubRepoManifest | GithubInstallerManifest | DownloadManifest | LocalAppManifest;
+export type PackageManifest = GithubReleaseManifest | GithubRepoManifest | GithubInstallerManifest | DownloadManifest | DownloadListManifest | LocalAppManifest;
 
 export interface ValidationResult {
   ok: boolean;
@@ -157,11 +176,11 @@ export function isHttpUrl(v: unknown, httpsOnly = false): boolean {
 }
 
 /**
- * Fill `{app}`, `{data}`, `{root}` or `{home}`, turning what follows (`{data}/a/b`) into a native path.
+ * Fill `{app}`, `{data}`, `{cache}`, `{root}` or `{home}`, turning what follows (`{data}/a/b`) into a native path.
  * `{dataUrl}` gives the same place as a `file:` address, which is how some programs want it.
  */
 export function expandPlaceholders(value: string, vars: Record<string, string>): string {
-  return value.replace(/\{(app|data|root|home)(Url)?\}((?:\/[^\s{}"';]*)?)/g, (whole, name: string, url: string | undefined, rest: string) => {
+  return value.replace(/\{(app|data|cache|root|home)(Url)?\}((?:\/[^\s{}"';]*)?)/g, (whole, name: string, url: string | undefined, rest: string) => {
     if (!vars[name]) return whole;
     const native = path.join(vars[name]!, rest);
     return url ? pathToFileURL(native).href : native;
@@ -216,6 +235,29 @@ function validateEnv(v: unknown, errors: string[]): Record<string, string> | und
     else if (typeof value !== 'string' || /[\r\n\0]/.test(value)) errors.push(`env.${key}: must be a single-line string`);
   }
   return v as Record<string, string>;
+}
+
+function validateFiles(v: unknown, errors: string[]): Record<string, string> | undefined {
+  if (v === undefined) return undefined;
+  if (!isObj(v) || Object.keys(v).length > 8) {
+    errors.push('files: must be an object of at most 8 files');
+    return undefined;
+  }
+  const out: Record<string, string> = {};
+  for (const [name, text] of Object.entries(v)) {
+    if (typeof text !== 'string' || text.length > 4000) errors.push(`files.${name}: must be text of at most 4000 chars`);
+    else out[safeRelative(name, 'files', errors)] = text;
+  }
+  return out;
+}
+
+function safeRelative(value: unknown, label: string, errors: string[]): string {
+  try {
+    return assertRelativeSafe(value, label);
+  } catch (e) {
+    errors.push((e as Error).message);
+    return '';
+  }
 }
 
 function validateModels(v: unknown, errors: string[]): ModelSpec[] | undefined {
@@ -379,6 +421,11 @@ export function validateManifest(input: unknown): ValidationResult {
   const launch = validateLaunch(input.launch, errors);
   if (input.offlineNote !== undefined && (typeof input.offlineNote !== 'string' || input.offlineNote.length > 300)) errors.push('offlineNote: must be a string of at most 300 chars');
   const models = validateModels(input.models, errors);
+  const needs = strArray(input.needs, 'needs', errors, 8);
+  if (needs?.some((n) => !ID_RE.test(n) || n === id)) errors.push('needs: must be ids of other packages');
+  if (needs?.length && input.type === 'github-installer') errors.push('needs: not for github-installer packages, which bring their own software');
+  const files = validateFiles(input.files, errors);
+  if (files && !['github-release', 'download', 'download-list'].includes(input.type as string)) errors.push('files: only for downloaded programs');
   const platforms = validatePlatforms(input, errors);
 
   const base = {
@@ -394,6 +441,8 @@ export function validateManifest(input: unknown): ValidationResult {
     ...(launch ? { launch } : {}),
     ...(typeof input.offlineNote === 'string' ? { offlineNote: input.offlineNote } : {}),
     ...(models?.length ? { models } : {}),
+    ...(needs?.length ? { needs } : {}),
+    ...(files && Object.keys(files).length ? { files } : {}),
     ...(platforms ? { platforms } : {}),
   };
 
@@ -479,18 +528,10 @@ export function validateManifest(input: unknown): ValidationResult {
     case 'github-installer': {
       const repo = input.repo;
       if (typeof repo !== 'string' || !REPO_RE.test(repo)) errors.push('repo: must look like owner/name');
-      const safe = (value: unknown, label: string): string => {
-        try {
-          return assertRelativeSafe(value, label);
-        } catch (e) {
-          errors.push((e as Error).message);
-          return '';
-        }
-      };
-      const script = safe(input.script, 'script');
+      const script = safeRelative(input.script, 'script', errors);
       if (script && !/\.(ps1|sh)$/i.test(script)) errors.push('script: must be a .ps1 or .sh file');
-      const runtime = strArray(input.runtime, 'runtime', errors, 32)?.map((r) => safe(r, 'runtime'));
-      const venv = input.venv === undefined ? undefined : safe(input.venv, 'venv');
+      const runtime = strArray(input.runtime, 'runtime', errors, 32)?.map((r) => safeRelative(r, 'runtime', errors));
+      const venv = input.venv === undefined ? undefined : safeRelative(input.venv, 'venv', errors);
       if (launch?.kind !== 'exe') errors.push('launch: github-installer packages need an exe launch');
       manifest = {
         ...base,
@@ -535,6 +576,21 @@ export function validateManifest(input: unknown): ValidationResult {
       };
       break;
     }
+    case 'download-list': {
+      if (!isHttpUrl(input.list, true) && !(typeof input.list === 'string' && isLocalhostUrl(input.list))) errors.push('list: must be an https URL');
+      const pattern = isObj(input.asset) ? input.asset.pattern : undefined;
+      if (typeof pattern !== 'string' || !/^[A-Za-z0-9._-]+\*[A-Za-z0-9._-]+$/.test(pattern)) errors.push('asset.pattern: must be a file name with one * where the version is');
+      if (input.stripTopLevel !== undefined && typeof input.stripTopLevel !== 'boolean') errors.push('stripTopLevel: must be boolean');
+      if (!launch) errors.push('launch: required for download-list packages');
+      manifest = {
+        ...base,
+        type: 'download-list',
+        list: input.list as string,
+        asset: { pattern: pattern as string },
+        ...(typeof input.stripTopLevel === 'boolean' ? { stripTopLevel: input.stripTopLevel } : {}),
+      };
+      break;
+    }
     case 'local-app': {
       const src = input.source;
       let source: LocalAppManifest['source'] | undefined;
@@ -562,7 +618,7 @@ export function validateManifest(input: unknown): ValidationResult {
       break;
     }
     default:
-      errors.push('type: must be github-release | github-repo | github-installer | download | local-app');
+      errors.push('type: must be github-release | github-repo | github-installer | download | download-list | local-app');
   }
 
   if (errors.length > 0 || !manifest) return { ok: false, errors };
