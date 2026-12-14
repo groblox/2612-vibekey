@@ -87,6 +87,8 @@ describe('starter catalog asset patterns vs. real release asset names (snapshot 
     imagemagick: ['x64.7z', 'arm64.7z', 'x64.cdx.json', 'macos-arm64.tar.xz', 'macos-arm64.cdx.json', 'linux-x64.tar.xz', 'HDRI-x64.7z', 'HDRI-macos-arm64.tar.xz'].map((x) => `ImageMagick-7.1.2-38-portable-Q16-${x}`).concat('ImageMagick-7.1.2-38-portable-Q8-x64.7z', 'ImageMagick-7.1.2-38-Windows.7z', 'ImageMagick-7.1.2-38.tar.xz'),
     pandoc: ['pandoc-3.14-arm64-macOS.pkg', 'pandoc-3.14-arm64-macOS.zip', 'pandoc-3.14-linux-amd64.tar.gz', 'pandoc-3.14-wasm.zip', 'pandoc-3.14-windows-x86_64.msi', 'pandoc-3.14-windows-x86_64.zip', 'pandoc-3.14-x86_64-macOS.pkg', 'pandoc-3.14-x86_64-macOS.zip'],
     calibre: ['calibre-64bit-9.20.0.msi', 'calibre-arm64-9.20.0.msi', 'calibre-9.20.0.dmg', 'calibre-portable-installer-9.20.0.exe', 'calibre-9.20.0-x86_64.txz', 'calibre-9.20.0-arm64.txz', 'calibre-9.20.0.tar.xz'],
+    java: ['OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip', 'OpenJDK25U-jre_x64_windows_hotspot_25.0.5.1_2.zip', 'OpenJDK25U-jre_x64_windows_hotspot_25.0.5.1_2.zip.sha256.txt', 'OpenJDK25U-jre_x64_windows_hotspot_25.0.5.1_2.msi', 'OpenJDK25U-jre_aarch64_mac_hotspot_25.0.5.1_2.tar.gz', 'OpenJDK25U-jre_aarch64_mac_hotspot_25.0.5.1_2.tar.gz.json', 'OpenJDK25U-jre_x64_mac_hotspot_25.0.5.1_2.tar.gz', 'OpenJDK25U-jre_x64_mac_hotspot_25.0.5.1_2.pkg'],
+    uv: ['uv-aarch64-apple-darwin.tar.gz', 'uv-aarch64-apple-darwin.tar.gz.sha256', 'uv-x86_64-apple-darwin.tar.gz', 'uv-aarch64-pc-windows-msvc.zip', 'uv-i686-pc-windows-msvc.zip', 'uv-x86_64-pc-windows-msvc.zip', 'uv-x86_64-pc-windows-msvc.zip.sha256'],
   };
 
   for (const base of entries) {

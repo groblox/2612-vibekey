@@ -1,6 +1,6 @@
 # Handoff
 
-State of VibeKey as of **2026-12-13**, with everything merged. Version 1.2.0 is released for Windows; the newest Mac program is still 1.0.0. For whoever picks this up next, person or coding agent.
+State of VibeKey as of **2026-12-13**, with everything merged. Version 1.3.0 is released for Windows; the newest Mac program is still 1.0.0. For whoever picks this up next, person or coding agent.
 
 ## Start here
 
@@ -17,8 +17,8 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 
 ## Where things stand
 
-- No pull requests are open. Release 1.0.0 ends at PR #24 and holds both programs. Release 1.1.0 adds Picture ID and Maps and was built on the development PC, so it holds only the Windows program; so does 1.2.0, which adds maps of single US states. The Mac one has to be built on a Mac, and GitHub's free minutes were used up.
-- Catalogs: 32 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
+- Release 1.0.0 ends at PR #24 and holds both programs. Release 1.1.0 adds Picture ID and Maps and was built on the development PC, so it holds only the Windows program; so do 1.2.0, which adds maps of single US states, and 1.3.0, which installs what apps run on (#32) along with them. The Mac one has to be built on a Mac, and GitHub's free minutes were used up.
+- Catalogs: 36 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
 - The repository is private.
 
 | Change | PR |
@@ -115,6 +115,7 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 - Voice to text: a fresh install from the launcher, reuse of a model placed in a Hugging Face cache, an MP3, an MKV, a simulated microphone, stopping, copying and subtitles.
 - Convert files: 119 conversions, every format offered for 16 kinds of sample, and an iPhone-type HEIC picture. Each result was recognised by its first bytes; a handful were opened and read.
 - Picture ID: install with the model already on the computer, naming, a question, marking two fawns, a HEIC file, on the graphics card and on the processor alone.
+- What apps run on, with only Windows itself on `PATH`, uv kept offline and the whole folder moved first: Angry IP Scanner opened its window on VibeKey's Java although the PC has Java 8; GPStitch and MeshCore CLI started; Jardin served its page.
 - The packaged `VibeKey.exe`: start, install, second start, Quit, and ending 12 seconds after its Edge window was closed.
 - Uninstall kept `Data/`.
 - Registry, user environment variables and profile folders compared before and after for the #11 tools: no new entries.
@@ -122,6 +123,8 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 **Never verified:**
 
 - Picture ID and Maps on any Mac.
+- On a Mac, what apps run on: ripgrep-all with ripgrep, Pandoc and Xpdf (its `pdftotext` script was only tried in Git Bash with the Windows build), Node.js, uv, and the Rosetta question. The Mac builds were unpacked on Windows, not run.
+- A video rendered by GPStitch.
 - A map above 4 GB, and the warning for FAT32 drives.
 - Anything on a Mac by a person. CI checks installation, not use.
 - Recovering files or repairing a partition.
@@ -140,14 +143,14 @@ Roughly in order of how much they would hurt.
 
 1. **The programs are not signed**, so Windows and macOS warn on first start. Removing that needs a paid Apple Developer account and a Windows code-signing certificate.
 2. **A busy port is mistaken for the app** (`launch.ts`): if anything answers on `openUrl`, that page is opened.
-3. **Pinned downloads age silently.** Nothing reports a newer Kiwix, TestDisk, LibreOffice, sherpa-onnx or Picture ID's llama.cpp, or a newer Node.js for the product (`scripts/package.mjs`).
+3. **Pinned downloads age silently.** Nothing reports a newer Kiwix, TestDisk, Xpdf, LibreOffice, sherpa-onnx or Picture ID's llama.cpp, or a newer Node.js for the product (`scripts/package.mjs`).
 4. The macOS TestDisk and PhotoRec builds are Intel only and will stop working if Rosetta goes away.
 5. `package.json` says MIT but there is no `LICENSE` file.
 
 ## Possible next steps
 
-- The Mac program of 1.2.0: when GitHub's minutes are back, ask the owner, start the workflow by hand on `main` with `downloads`, try the result, and add it to the release (`gh release upload`).
-- Next release: raise the version in `package.json` and push a tag such as `v1.3.0`. CI builds and tests both programs and attaches them to a GitHub release. To release by hand without starting a run, put `[skip ci]` in the message of the commit that gets the tag.
+- The Mac program of 1.3.0: when GitHub's minutes are back, ask the owner, start the workflow by hand on `main` with `downloads`, try the result, and add it to the release (`gh release upload`).
+- Next release: raise the version in `package.json` and push a tag such as `v1.4.0`. CI builds and tests both programs and attaches them to a GitHub release. To release by hand without starting a run, put `[skip ci]` in the message of the commit that gets the tag.
 - Countries from Geofabrik too, for their better search and to make Kiwix unnecessary for maps: it has the same files for other countries. Letters other than Latin would have to be added to `ui/vendor/fonts/`.
 - Searching for a house number: the map files have the numbers without their street.
 - A species model behind Picture ID for plants and animals.

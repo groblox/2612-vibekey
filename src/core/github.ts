@@ -245,6 +245,22 @@ export class GithubClient {
     return this.getJson<GhRelease>(`/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`);
   }
 
+  /** The newest file a `sha256sum` list names for `pattern`, whose one `*` is the version. */
+  async newestListed(list: string, pattern: string): Promise<{ name: string; url: string; version: string; sha256: string }> {
+    const res = await this.fetchImpl(list, { headers: await this.headers(list), redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw await this.errorFor(res, list);
+    const [before, after] = pattern.split('*').map((s) => s.replace(/[.]/g, '\\.'));
+    const line = new RegExp(`^([a-f0-9]{64}) [ *](${before}([0-9][0-9.]*)${after})$`);
+    const found = (await res.text())
+      .split(/\r?\n/)
+      .map((l) => line.exec(l))
+      .filter((m) => m !== null)
+      .map((m) => ({ name: m[2]!, url: new URL(m[2]!, list).href, version: m[3]!, sha256: m[1]! }));
+    const newest = found.sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }))[0];
+    if (!newest) throw new GithubError(`${list} names no file like ${pattern}`, 404);
+    return newest;
+  }
+
   async getCommitSha(repo: string, ref: string): Promise<string> {
     const c = await this.getJson<{ sha: string }>(`/repos/${repo}/commits/${encodeURIComponent(ref)}`);
     return c.sha;

@@ -61,12 +61,32 @@ export function openFolder(engine: Engine, id: string, ctx: LaunchContext = {}):
 
 const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
+/** Only Apple may hand out Rosetta, so its own installer asks for it, licence question included. */
+const GET_ROSETTA = [
+  'if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then',
+  "  echo 'This program was made for Intel Macs and needs Rosetta, which comes from Apple. Installing it needs the internet, once.'",
+  '  /usr/sbin/softwareupdate --install-rosetta',
+  'fi',
+];
+
+/** A Mac program with Intel code only: a 64-bit Mach-O file for that processor. */
+function isIntelOnly(file: string): boolean {
+  const head = Buffer.alloc(8);
+  const fd = fs.openSync(file, 'r');
+  try {
+    fs.readSync(fd, head, 0, 8, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return head.readUInt32LE(0) === 0xfeedfacf && head.readUInt32LE(4) === 0x01000007;
+}
+
 /**
  * macOS: Terminal runs `.command` files, so write one that starts the tool and then stays open.
  * Terminal does not inherit our environment: every variable VibeKey changed has to be written into the
  * script. Only the changes are written, so tokens in the user's environment never reach the disk.
  */
-function openInTerminal(spawner: Spawner, cwd: string, argv: string[], env: NodeJS.ProcessEnv, contained = false, binDir = cwd): void {
+function openInTerminal(spawner: Spawner, cwd: string, argv: string[], env: NodeJS.ProcessEnv, contained = false, binDir = cwd, rosetta = false): void {
   const script = path.join(env.VIBEKEY_DATA_DIR!, 'launch.command');
   const lines = [
     '#!/bin/sh',
@@ -77,6 +97,7 @@ function openInTerminal(spawner: Spawner, cwd: string, argv: string[], env: Node
       .map(([k, v]) => `export ${k}=${shellQuote(v!)}`),
     `export PATH=${shellQuote(binDir)}:"$PATH"`,
     `cd ${shellQuote(cwd)} || exit 1`,
+    ...(rosetta ? GET_ROSETTA : []),
     argv.map(shellQuote).join(' '),
     'exec "${SHELL:-/bin/zsh}" -i',
   ];
@@ -160,7 +181,7 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
       if (engine.platform === 'darwin' && isAppBundle(exe)) {
         spawner('open', ['-n', exe, ...(args.length ? ['--args', ...args] : [])], { cwd, env });
       } else if (engine.platform === 'darwin' && launch.console) {
-        openInTerminal(spawner, cwd, [exe, ...args], env, info.method === 'installer', binDir);
+        openInTerminal(spawner, cwd, [exe, ...args], env, info.method === 'installer', binDir, engine.arch === 'arm64' && isIntelOnly(exe));
       } else if (engine.platform === 'win32' && /\.(bat|cmd)$/i.test(exe)) {
         // Batch files need a shell; `start` gives them their own window.
         const cmdline = `start "VibeKey: ${id}" /D "${cwd}" "${exe}" ${args.map(cmdQuote).join(' ')}`.trimEnd();

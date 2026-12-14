@@ -20,12 +20,12 @@ const TARGETS = [['win32', 'x64'], ['darwin', 'arm64'], ['darwin', 'x64']] as co
 const here = entries.filter((m) => forPlatform(m));
 
 describe('starter catalog vs. live GitHub API', () => {
-  it('has 32 entries', () => {
-    expect(entries).toHaveLength(32);
+  it('has 36 entries', () => {
+    expect(entries).toHaveLength(36);
   });
 
   const checkRepo = async (m: PackageManifest, license: boolean) => {
-    if (m.type === 'local-app' || m.type === 'download') return null;
+    if (m.type === 'local-app' || m.type === 'download' || m.type === 'download-list') return null;
     const repo = await gh.getRepo(m.repo);
     expect(repo.full_name.toLowerCase()).toBe(m.repo.toLowerCase());
     expect(repo.archived, 'repo is archived').toBe(false);
@@ -51,6 +51,15 @@ describe('starter catalog vs. live GitHub API', () => {
             expect(model.status, s.url).toBe(200);
             expect(Number(model.headers.get('content-length')), s.name).toBe(s.size);
           }
+        });
+        continue;
+      }
+      if (m.type === 'download-list') {
+        it(`${m.id} on ${platform}-${arch}: the list names a build that is there`, async () => {
+          const f = await gh.newestListed(m.list, m.asset.pattern);
+          const res = await fetch(f.url, { method: 'HEAD' });
+          expect(res.status, f.url).toBe(200);
+          expect(Number(res.headers.get('content-length'))).toBeGreaterThan(100_000);
         });
         continue;
       }

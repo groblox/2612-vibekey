@@ -14,6 +14,7 @@ import {
   expandPlaceholders,
   isExternalReference,
   urlFileName,
+  type DownloadListManifest,
   type DownloadManifest,
   type GithubInstallerManifest,
   type GithubReleaseManifest,
@@ -24,7 +25,7 @@ import {
 } from './manifest.js';
 import { copyFoundModel, listFiles, modelDir, modelPlaces, presentModel, sha256File, verifiedModel } from './models.js';
 import { dirSize, ensureRoot, isInside, resolveInside, rootPaths, type RootPaths } from './paths.js';
-import { git, gitAvailable, runCommand, runScript, type ScriptRunner } from './proc.js';
+import { git, gitAvailable, prependPath, runCommand, runScript, type ScriptRunner } from './proc.js';
 import {
   loadUpdateCache,
   readInstalled,
@@ -42,6 +43,8 @@ export interface Progress {
   message?: string;
   received?: number;
   total?: number;
+  /** Name of the package being installed on the way, when it is not the one asked for. */
+  part?: string;
 }
 export type ProgressFn = (p: Progress) => void;
 
@@ -246,15 +249,68 @@ export class Engine {
     const info = this.getInstalled(id);
     const m = info?.manifest;
     if (m?.type === 'github-installer') return installerEnv(this.paths, m, this.baseEnv(id), this.platform);
-    return m ? this.withManifestEnv(m, this.baseEnv(id), this.placeholders(id, this.resolveAppRoot(info!))) : this.baseEnv(id);
+    return m ? this.withManifestEnv(m, this.withNeeds(id, this.baseEnv(id)), this.placeholders(id, this.resolveAppRoot(info!))) : this.baseEnv(id);
   }
 
-  /** What `{app}`, `{data}`, `{root}` and `{home}` stand for in this package's env values and arguments. */
+  /** The packages this one runs on. The catalog may know of more than the copy recorded at install. */
+  private needsOf(id: string): string[] {
+    return this.findManifest(id)?.needs ?? [];
+  }
+
+  /** Put the programs a package runs on first on PATH, along with the settings they run with themselves. */
+  private withNeeds(id: string, env: NodeJS.ProcessEnv, seen = new Set([id])): NodeJS.ProcessEnv {
+    for (const need of this.needsOf(id)) {
+      const info = this.getInstalled(need);
+      if (!info || seen.has(need)) continue;
+      seen.add(need);
+      env = this.withNeeds(need, env, seen);
+      const root = this.resolveAppRoot(info);
+      const program = info.manifest.launch?.kind === 'exe' && findByGlob(root, info.manifest.launch.path);
+      if (program) env = prependPath(env, path.dirname(program));
+      env = this.withManifestEnv(info.manifest, env, this.placeholders(need, root));
+    }
+    return env;
+  }
+
+  /** Install what a package runs on, if it is not here yet. Returns the names of what was added. */
+  private async ensureNeeds(id: string, onProgress: ProgressFn = () => undefined, seen = new Set([id])): Promise<string[]> {
+    const added: string[] = [];
+    for (const need of this.needsOf(id)) {
+      if (seen.has(need)) continue;
+      seen.add(need);
+      const m = this.findManifest(need);
+      if (!m) throw new Error(`${this.requireManifest(id).name} needs "${need}", which is in none of the catalogs that are turned on.`);
+      const progress: ProgressFn = (p) => p.phase !== 'done' && onProgress({ ...p, part: m.name });
+      added.push(...(await this.ensureNeeds(need, onProgress, seen)));
+      await this.withLock(need, async () => {
+        if (this.getInstalled(need)) return;
+        await this.doInstall(m, progress, 'install').catch((e: Error) => {
+          throw new Error(`${this.requireManifest(id).name} needs ${m.name}, which could not be installed: ${e.message}`);
+        });
+        added.push(m.name);
+      });
+    }
+    return added;
+  }
+
+  private async withNeedsFirst(id: string, onProgress: ProgressFn | undefined, run: () => Promise<OperationResult>): Promise<OperationResult> {
+    const added = await this.ensureNeeds(id, onProgress);
+    const r = await this.withLock(id, run);
+    return added.length ? { ...r, message: `${r.message}${r.message.endsWith('.') ? '' : '.'} Also installed: ${added.join(', ')}.` } : r;
+  }
+
+  /** Holds only what an install fetches again, for this system alone: a drive's Data folder is shared by all of them. */
+  private cacheDir(id: string): string {
+    return path.join(this.paths.data, id, `.cache${path.basename(this.paths.apps).slice('Apps'.length)}`);
+  }
+
+  /** What `{app}`, `{data}`, `{cache}`, `{root}` and `{home}` stand for in this package's env values and arguments. */
   placeholders(id: string, appRoot: string = this.appDir(id)): Record<string, string> {
     const info = this.getInstalled(id);
     return {
       app: appRoot,
       data: path.join(this.paths.data, id),
+      cache: this.cacheDir(id),
       root: this.paths.root,
       ...(info?.method === 'installer' ? { home: installerHome(this.paths, id) } : {}),
     };
@@ -494,6 +550,10 @@ export class Engine {
           assetUrl: `${this.github.apiBase}/repos/${m.repo}/contents/${file}?ref=${encodeURIComponent(rel.tag_name)}`,
         };
       }
+      case 'download-list': {
+        const f = await this.github.newestListed(m.list, m.asset.pattern);
+        return { version: f.version, assetName: f.name, assetUrl: f.url, assetDigest: `sha256:${f.sha256}` };
+      }
       case 'download':
         return { version: m.version, assetName: urlFileName(m.url), assetUrl: m.url };
       case 'local-app':
@@ -550,17 +610,17 @@ export class Engine {
   // ───────────────────────── install / update ─────────────────────────
 
   install(id: string, onProgress?: ProgressFn): Promise<OperationResult> {
-    return this.withLock(id, async () => {
+    return this.withNeedsFirst(id, onProgress, async () => {
       const m = this.requireManifest(id);
       if (this.getInstalled(id)) return this.doUpdate(m, onProgress, true);
       return this.doInstall(m, onProgress, 'install');
     });
   }
 
-  update(id: string, onProgress?: ProgressFn): Promise<OperationResult> {
-    return this.withLock(id, async () => {
-      const m = this.requireManifest(id);
-      if (!this.getInstalled(id)) throw new Error(`"${id}" is not installed. Use \`vibekey install ${id}\`.`);
+  async update(id: string, onProgress?: ProgressFn): Promise<OperationResult> {
+    const m = this.requireManifest(id);
+    if (!this.getInstalled(id)) throw new Error(`"${id}" is not installed. Use \`vibekey install ${id}\`.`);
+    return this.withNeedsFirst(id, onProgress, async () => {
       return this.doUpdate(m, onProgress, false);
     });
   }
@@ -609,6 +669,7 @@ export class Engine {
       switch (m.type) {
         case 'github-release':
         case 'download':
+        case 'download-list':
           info = await this.buildRelease(m, stage, dl, progress, warnings);
           break;
         case 'github-repo':
@@ -702,8 +763,8 @@ export class Engine {
     if (!findByGlob(stage, l.path)) warnings.push(`Launch target "${l.path}" was not found in the package — check the manifest's launch.path.`);
   }
 
-  private async buildRelease(m: GithubReleaseManifest | DownloadManifest, stage: string, dl: string, progress: ProgressFn, warnings: string[]): Promise<InstalledInfo> {
-    progress({ phase: 'resolve', message: m.type === 'download' ? `Fetching ${m.name} ${m.version}` : `Resolving ${m.repo}` });
+  private async buildRelease(m: GithubReleaseManifest | DownloadManifest | DownloadListManifest, stage: string, dl: string, progress: ProgressFn, warnings: string[]): Promise<InstalledInfo> {
+    progress({ phase: 'resolve', message: m.type === 'github-release' ? `Resolving ${m.repo}` : `Fetching ${m.name}` });
     const r = await this.resolve(m);
     progress({ phase: 'download', message: r.assetName });
     const got = await this.github.download(r.assetUrl!, dl, {
@@ -711,20 +772,26 @@ export class Engine {
     });
     progress({ phase: 'verify' });
     if (r.assetSize && got.size !== r.assetSize) throw new Error(`Size mismatch for ${r.assetName}: expected ${r.assetSize} bytes, got ${got.size}`);
-    const expected = m.sha256 ?? (r.assetDigest?.startsWith('sha256:') ? r.assetDigest.slice(7) : undefined);
+    const expected = ('sha256' in m ? m.sha256 : undefined) ?? (r.assetDigest?.startsWith('sha256:') ? r.assetDigest.slice(7) : undefined);
     if (expected) {
       if (expected.toLowerCase() !== got.sha256) throw new Error(`SHA-256 mismatch for ${r.assetName}: expected ${expected}, got ${got.sha256}`);
     } else warnings.push('No SHA-256 published for this asset; only size was verified.');
     progress({ phase: 'extract' });
-    await this.unpack(r.assetName!, dl, stage, m.type === 'download' ? m : { ...m, saveAs: m.asset.saveAs });
+    await this.unpack(r.assetName!, dl, stage, m.type === 'github-release' ? { ...m, saveAs: m.asset.saveAs } : m);
+    for (const [name, text] of Object.entries(m.files ?? {})) {
+      const file = resolveInside(stage, name, 'files');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+      if (text.startsWith('#!')) fs.chmodSync(file, 0o755);
+    }
     return {
       id: m.id,
       type: m.type,
       version: r.version,
       installedAt: new Date().toISOString(),
-      method: m.type === 'download' ? 'download' : 'release',
+      method: m.type === 'github-release' ? 'release' : 'download',
       manifest: m,
-      source: { ...(m.type === 'download' ? {} : { repo: m.repo }), ...(r.tag ? { tag: r.tag } : {}), ...(r.assetName ? { assetName: r.assetName } : {}), sha256: got.sha256, size: got.size },
+      source: { ...(m.type === 'github-release' ? { repo: m.repo } : {}), ...(r.tag ? { tag: r.tag } : {}), ...(r.assetName ? { assetName: r.assetName } : {}), sha256: got.sha256, size: got.size },
     };
   }
 
@@ -853,7 +920,7 @@ export class Engine {
   private async runSetup(m: GithubRepoManifest, cwd: string, progress: ProgressFn): Promise<void> {
     for (const step of m.setup ?? []) {
       progress({ phase: 'setup', message: [step.command, ...(step.args ?? [])].join(' ') });
-      await runCommand(step.command, step.args ?? [], { cwd, env: this.withManifestEnv(m, this.baseEnv(m.id), this.placeholders(m.id, cwd)) });
+      await runCommand(step.command, step.args ?? [], { cwd, env: this.withManifestEnv(m, this.withNeeds(m.id, this.baseEnv(m.id)), this.placeholders(m.id, cwd)) });
     }
   }
 
@@ -988,6 +1055,10 @@ export class Engine {
       const installed = this.getInstalled(id);
       if (!installed) throw new Error(`"${id}" is not installed.`);
       const m = installed.manifest;
+      const others = this.installedIds().filter((o) => o !== id);
+      const users = others.filter((o) => this.needsOf(o).includes(id)).map((o) => this.requireManifest(o).name);
+      if (users.length) throw new Error(`${m.name} is used by ${users.join(', ')}. Uninstall ${users.length === 1 ? 'that' : 'those'} first.`);
+      const needs = this.needsOf(id);
       const inUse = new Error(`${m.name} is still in use. Close it and any terminal window it opened, then try again. Nothing was removed.`);
       if (hasRunningProgram(this.appDir(id))) throw inUse;
       // Move the folder away in one step. Deleting in place would strip the app file by file and then
@@ -1010,6 +1081,7 @@ export class Engine {
       }
       // Like an installer's runtime: large, and fetched again by an install.
       if (m.models?.length) this.rmrf(path.join(this.paths.data, id, 'models'));
+      this.rmrf(this.cacheDir(id));
       if (m.type === 'github-installer' && !opts.purgeData) {
         const home = installerHome(this.paths, id);
         for (const rel of [...(m.runtime ?? []), '_tmp']) this.rmrf(resolveInside(home, rel, 'runtime'));
@@ -1023,11 +1095,12 @@ export class Engine {
       }
       if (opts.purgeData) this.rmrf(path.join(this.paths.data, id));
       this.clearUpdateResult(id);
+      const idle = needs.filter((n) => this.getInstalled(n) && !others.some((o) => this.needsOf(o).includes(n))).map((n) => this.requireManifest(n).name);
       return {
         id,
         action: 'remove',
         warnings: [],
-        message: `Removed ${installed.manifest.name}${opts.purgeData ? ' and its data' : m.models?.length ? ' and its downloaded models' : ` (your data in Data/${id}/ was kept)`}`,
+        message: `Removed ${installed.manifest.name}${opts.purgeData ? ' and its data' : m.models?.length ? ' and its downloaded models' : ` (your data in Data/${id}/ was kept)`}${idle.length ? `. Still installed, though no other app here needs ${idle.length === 1 ? 'it' : 'them'}: ${idle.join(', ')}` : ''}`,
       };
     });
   }

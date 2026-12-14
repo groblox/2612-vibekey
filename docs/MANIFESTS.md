@@ -24,6 +24,8 @@ The examples below are annotated with comments. Real files are plain JSON, witho
 | `offlineNote` | | What it still needs before working offline; shown in Power Kit. Up to 300 characters |
 | `persist` | | Paths inside the app folder that survive updates, rollbacks and a reinstall |
 | `env` | | Extra variables for setup and launch |
+| `needs` | | Ids of packages this one runs on; see below |
+| `files` | | Small text files to add to a downloaded program, as `{"bin/tool": "#!/bin/sh\n…"}`. One starting with `#!` is made executable |
 | `models` | | Large files the tool needs; see below |
 | `platforms` | | Per-OS overrides; see below |
 
@@ -98,6 +100,19 @@ Runs a project's own install script, with its profile, temp and cache folders in
 
 `script` is a `.ps1` or `.sh` file fetched at the latest release tag. `runtime` folders are deleted on uninstall and the rest of the home is kept. `venv` is a Python environment to repoint after the folder moves. `launch` must be `exe`, with a path relative to the home.
 
+### `download-list`
+
+A build published outside GitHub by a project that keeps a `sha256sum` list of its newest files at a fixed address. Unlike a `download`, it updates by itself.
+
+```jsonc
+{ "id": "nodejs", "name": "Node.js", "description": "…", "category": "System & Files",
+  "type": "download-list", "list": "https://nodejs.org/dist/latest-v26.x/SHASUMS256.txt",
+  "asset": { "pattern": "node-v*-win-x64.zip" },
+  "launch": { "kind": "exe", "path": "node.exe" } }
+```
+
+The single `*` in `asset.pattern` stands for the version: digits and dots. The highest one listed wins, the file is fetched from the list's own folder and its checksum must match.
+
 ### `local-app`
 
 A folder you already have.
@@ -143,9 +158,18 @@ Files that are too large to download twice. An install looks for them in `Data/<
 - `{data}/models/<folder>/<file>` is their path in launch arguments.
 - For a `download`, raise `version` when the models change: an installed copy is only looked at again when the version differs or a file is missing.
 
+## Needs
+
+`"needs": ["java"]` installs the package `java` first, if it is not there yet. For the app's `setup` and launch:
+
+- the folder of the needed package's `launch.path` goes to the front of `PATH`;
+- its `env` applies (Java sets `JAVA_HOME` there), and the app's own `env` on top.
+
+So a needed package is an ordinary entry with an `exe` launch. It must exist for every system the app is for; use `platforms` when only one of them needs it. Not for `github-installer`.
+
 ## Placeholders
 
-`env` values and launch arguments may use `{data}` (`Data/<id>`), `{app}` (the app folder), `{root}`, and for installers `{home}`. `{dataUrl}` and `{appUrl}` give the same folder as a `file:` address. What follows becomes a native path: `"--with-library={data}/library"`.
+`env` values and launch arguments may use `{data}` (`Data/<id>`), `{cache}` (a folder in there for this system alone, for what an install fetches again; uninstall deletes it), `{app}` (the app folder), `{root}`, and for installers `{home}`. `{dataUrl}` and `{appUrl}` give the same folder as a `file:` address. What follows becomes a native path: `"--with-library={data}/library"`.
 
 `env` cannot set `PATH`, `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, temp variables, `NODE_OPTIONS`, `LD_*`, `DYLD_*`, `VIBEKEY_*` and the like.
 
@@ -161,7 +185,7 @@ Without `platforms`, the manifest applies everywhere. With it, **only the listed
 }
 ```
 
-Keys: `win32`, `darwin`, `darwin-arm64`, `darwin-x64`. Overridable fields: `repo`, `asset`, `launch`, `persist`, `setup`, `sha256`, `stripTopLevel`, `gunzip`, `offlineNote`, `script`, `env`, `runtime`, `venv`, `url`, `version`. An override replaces the whole field, so repeat every part of `asset` or `launch`.
+Keys: `win32`, `darwin`, `darwin-arm64`, `darwin-x64`. Overridable fields: `repo`, `asset`, `launch`, `persist`, `setup`, `sha256`, `stripTopLevel`, `gunzip`, `offlineNote`, `script`, `env`, `runtime`, `venv`, `url`, `version`, `needs`, `files`. An override replaces the whole field, so repeat every part of `asset` or `launch`.
 
 ## Adding an entry to a shipped catalog
 
