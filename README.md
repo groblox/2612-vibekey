@@ -99,7 +99,7 @@ Also keep in mind that a laptop and a small battery or power station go much fur
 | Search many PDFs | [ripgrep-all](https://github.com/phiresky/ripgrep-all) | M | Nothing |
 | Recover files | [PhotoRec](https://www.cgsecurity.org/wiki/PhotoRec) | W M | Nothing (Mac: launch it once, for Rosetta) |
 | Repair partitions | [TestDisk](https://www.cgsecurity.org/wiki/TestDisk) | W M | Nothing (Mac: launch it once, for Rosetta) |
-| Local AI chat | [llama.cpp](https://github.com/ggml-org/llama.cpp) | W M | Download a model |
+| Local AI chat | [llama.cpp](https://github.com/ggml-org/llama.cpp) | W M (Apple silicon only) | Download a model |
 | Speech to text | [Parakeet](https://huggingface.co/moondream/parakeet-ultra) with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | W M | Nothing |
 | Trace a broken link | [Trippy](https://github.com/fujiapple852/trippy) | W M | Nothing; usually needs administrator rights |
 | Watch a connection | [gping](https://github.com/orf/gping) | W M | Nothing |
@@ -189,6 +189,7 @@ Save one or more `.gguf` model files into `Data/llama-cpp/` ([models on Hugging 
 
 - A model has to fit in memory. A file of a few GB suits most computers. A graphics card with enough memory makes it much faster.
 - The Windows build uses Vulkan, so it works with NVIDIA, AMD and Intel graphics, or the processor alone.
+- On a Mac it needs Apple silicon: the project stopped building for Intel Macs in December 2026.
 - The program is small (about 110 MB on Windows). Models are the large part.
 - **Your browser keeps the chat history**, so it does not travel with the drive.
 - Small models get facts wrong. Check anything that matters against a reference in Kiwix or your manuals.

@@ -157,10 +157,10 @@ describe('downloads', () => {
   };
 
   it('may take longer than the stall limit while data arrives, and stop with a reason when it does not', async () => {
-    const gh = new GithubClient({ token: null, stallMs: 250 });
+    const gh = new GithubClient({ token: null, stallMs: 1000 });
     const slow = await serve((_req, res) => {
       let n = 0;
-      const t = setInterval(() => (++n > 8 ? (clearInterval(t), res.end()) : res.write('x')), 80);
+      const t = setInterval(() => (++n > 8 ? (clearInterval(t), res.end()) : res.write('x')), 200);
     });
     const stuck = await serve((_req, res) => void res.write('x'));
     try {

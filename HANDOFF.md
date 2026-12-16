@@ -1,6 +1,6 @@
 # Handoff
 
-State of VibeKey as of **2026-12-13**, with everything merged. Version 1.3.0 is released for Windows; the newest Mac program is still 1.0.0. For whoever picks this up next, person or coding agent.
+State of VibeKey as of **2026-12-16**, with everything merged. Version 1.3.1 is released for Windows; the newest Mac program is still 1.0.0. For whoever picks this up next, person or coding agent.
 
 ## Start here
 
@@ -17,7 +17,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 
 ## Where things stand
 
-- Release 1.0.0 ends at PR #24 and holds both programs. Release 1.1.0 adds Picture ID and Maps and was built on the development PC, so it holds only the Windows program; so do 1.2.0, which adds maps of single US states, and 1.3.0, which installs what apps run on (#32) along with them. The Mac one has to be built on a Mac, and GitHub's free minutes were used up.
+- Release 1.0.0 ends at PR #24 and holds both programs. Release 1.1.0 adds Picture ID and Maps and was built on the development PC, so it holds only the Windows program; so do 1.2.0, which adds maps of single US states, 1.3.0, which installs what apps run on (#32) along with them, and 1.3.1, which stops offering llama.cpp on Intel Macs (#34). The Mac one has to be built on a Mac, and GitHub still refused to start a job on 2026-12-16.
 - Catalogs: 36 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
 - The repository is private.
 
@@ -46,6 +46,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 |---|---|
 | Unsloth Studio removed | It took 6.6 GB before any model, too much for an outage kit. llama.cpp is about 110 MB on Windows |
 | `github-installer` code kept | No entry uses it. It is tested, but it is dead weight, and parts are still specific to Unsloth (`contain.ts`, a size warning in `ui/app.js`): delete it if no vendor installer is wanted |
+| llama.cpp not offered on Intel Macs | Upstream stopped building for them on 2026-12-11 (ggml-org/llama.cpp#34402). Picture ID keeps its own pinned copy, which still covers them |
 | llama.cpp, Vulkan build on Windows | One small download for any GPU or the CPU; the CUDA builds are several times larger |
 | `buildTagAsset` | llama.cpp's stable releases hold only the tag of a build; the builds themselves are pre-releases that change many times a day |
 | Kiwix's server, not Kiwix Desktop | Desktop 2.5.1 cannot display current map files ("requires Fetch API") |
@@ -101,7 +102,7 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 
 ## What has been verified
 
-**Automated:** 373 tests pass with 3 skipped on the development PC. The live test (91 checks) passed. CI passed in full for #24: the tests on three systems, and on Windows and both kinds of Mac a real install of every public tool and over 100 real conversions each.
+**Automated:** 399 tests pass with 3 skipped on the development PC. The live test (101 checks) passed. CI passed in full for #24: the tests on three systems, and on Windows and both kinds of Mac a real install of every public tool and over 100 real conversions each.
 
 **CI did not run for Picture ID (#25).** GitHub refused to start the jobs because of a payment problem or spending limit on the account. Its tests and its real install, download included, passed on the development PC only. The same goes for Maps (#28).
 
@@ -149,7 +150,7 @@ Roughly in order of how much they would hurt.
 
 ## Possible next steps
 
-- The Mac program of 1.3.0: when GitHub's minutes are back, ask the owner, start the workflow by hand on `main` with `downloads`, try the result, and add it to the release (`gh release upload`).
+- The Mac program of the newest version: when GitHub's minutes are back, ask the owner, start the workflow by hand on `main` with `downloads`, try the result, and add it to the release (`gh release upload`).
 - Next release: raise the version in `package.json` and push a tag such as `v1.4.0`. CI builds and tests both programs and attaches them to a GitHub release. To release by hand without starting a run, put `[skip ci]` in the message of the commit that gets the tag.
 - Countries from Geofabrik too, for their better search and to make Kiwix unnecessary for maps: it has the same files for other countries. Letters other than Latin would have to be added to `ui/vendor/fonts/`.
 - Searching for a house number: the map files have the numbers without their street.

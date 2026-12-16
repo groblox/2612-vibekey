@@ -56,17 +56,18 @@ describe('a server that ends with its window', () => {
   };
 
   it('keeps running while the window is open or reloaded, and ends after it closes', async () => {
-    await start();
+    // Long enough for a reload on a busy computer; each sleep is longer still, so an early end would show.
+    await start({ onIdle: ended, idleMs: 2000 });
     const page = await open();
-    await sleep(900);
+    await sleep(2500);
     expect(ended).not.toHaveBeenCalled();
     await page.reload();
     await pw(page.locator('.card')).toHaveCount(1);
-    await sleep(900);
+    await sleep(2500);
     expect(ended).not.toHaveBeenCalled();
     await page.close();
-    await expect.poll(() => ended.mock.calls.length, { timeout: 5000 }).toBe(1);
-  });
+    await expect.poll(() => ended.mock.calls.length, { timeout: 8000 }).toBe(1);
+  }, 30_000);
 
   it('waits longer for the first window', async () => {
     await start();

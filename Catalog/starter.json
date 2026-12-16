@@ -305,10 +305,6 @@
         "darwin-arm64": {
           "asset": { "pattern": "llama-*-bin-macos-arm64.tar.gz", "buildTagAsset": "nightly-tag.txt" },
           "launch": { "kind": "exe", "path": "**/llama-server", "args": ["--models-dir", ".", "--host", "127.0.0.1", "--port", "8792"], "openUrl": "http://127.0.0.1:8792", "console": true, "workdir": "data" }
-        },
-        "darwin-x64": {
-          "asset": { "pattern": "llama-*-bin-macos-x64.tar.gz", "buildTagAsset": "nightly-tag.txt" },
-          "launch": { "kind": "exe", "path": "**/llama-server", "args": ["--models-dir", ".", "--host", "127.0.0.1", "--port", "8792"], "openUrl": "http://127.0.0.1:8792", "console": true, "workdir": "data" }
         }
       }
     },
