@@ -130,7 +130,7 @@ function searchPdf(id, rga) {
   const folder = path.join(root, 'search');
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, 'manual.pdf'), pdf(WORDS));
-  const run = spawnSync(rga, ['--rga-no-cache', 'solar', folder], { env: engine.appEnv(id), encoding: 'utf8', timeout: 120_000 });
+  const run = spawnSync(rga, ['solar', folder], { env: engine.appEnv(id), encoding: 'utf8', timeout: 120_000 });
   if (run.status !== 0 || !run.stdout.includes(WORDS)) throw new Error(`rga did not find the words in a PDF: ${run.error?.message ?? run.stderr}`);
   return 'finds words inside a PDF';
 }
