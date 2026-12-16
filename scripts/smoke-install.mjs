@@ -96,6 +96,45 @@ async function look() {
   }
 }
 
+/** A PDF with one line of text, small enough to write by hand. */
+function pdf(text) {
+  const content = `BT /F 12 Tf 10 50 Td (${text}) Tj ET`;
+  const objects = [
+    '<</Type/Catalog/Pages 2 0 R>>',
+    '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Resources<</Font<</F 4 0 R>>>>/Contents 5 0 R>>',
+    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+    `<</Length ${content.length}>>stream\n${content}\nendstream`,
+  ];
+  let out = '%PDF-1.4\n';
+  const at = objects.map((o, i) => {
+    const start = out.length;
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+    return `${String(start).padStart(10, '0')} 00000 n \n`;
+  });
+  return `${out}xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.join('')}trailer\n<</Size ${at.length + 1}/Root 1 0 R>>\nstartxref\n${out.length}\n%%EOF\n`;
+}
+
+/** Text that only comes out if the PDF was really read. */
+const WORDS = 'solar panel';
+
+/** ripgrep-all hands Xpdf a PDF through a pipe, so that is what has to work. Its `-v` exits with 99. */
+function readPdf(program) {
+  const run = spawnSync(program, ['-', '-'], { input: pdf(WORDS), encoding: 'utf8', timeout: 120_000 });
+  if (run.status !== 0 || !run.stdout.includes(WORDS)) throw new Error(`could not read a PDF from a pipe: ${run.error?.message ?? run.stderr}`);
+  return 'reads a PDF from a pipe';
+}
+
+/** The whole chain: rga finds its own ripgrep and pdftotext on the PATH VibeKey gives it. */
+function searchPdf(id, rga) {
+  const folder = path.join(root, 'search');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'manual.pdf'), pdf(WORDS));
+  const run = spawnSync(rga, ['--rga-no-cache', 'solar', folder], { env: engine.appEnv(id), encoding: 'utf8', timeout: 120_000 });
+  if (run.status !== 0 || !run.stdout.includes(WORDS)) throw new Error(`rga did not find the words in a PDF: ${run.error?.message ?? run.stderr}`);
+  return 'finds words inside a PDF';
+}
+
 async function verify(m) {
   if (m.launch.kind === 'view') return { voice: listen, picture: look }[m.launch.view]();
   if (m.type === 'github-installer') return startServerApp(m);
@@ -116,6 +155,8 @@ async function verify(m) {
     return 'served';
   }
   if (target.endsWith('.app')) return checkBundle(target);
+  if (m.id === 'xpdf') return readPdf(target);
+  if (m.id === 'ripgrep-all') return searchPdf(m.id, target);
   if (PROBES[m.id]) {
     const [windows, mac, flag] = PROBES[m.id];
     const program = path.join(path.dirname(target), process.platform === 'win32' ? windows : mac);
