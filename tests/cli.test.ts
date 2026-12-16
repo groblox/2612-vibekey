@@ -114,7 +114,7 @@ describe('vibekey CLI', () => {
     }
     mock.add({ full_name: 'me/site', description: 'My static site', license: 'MIT', releases: [], files: { 'index.html': '<html>' }, commits: { main: sha }, zipballs: { [sha]: makeZip([{ name: 't/' }, { name: 't/index.html', data: 'hi' }]) } });
     const preview = await cli(r, 'add-github', 'https://github.com/me/site');
-    expect(preview.code).toBe(0);
+    expect(preview.code, preview.err).toBe(0);
     expect(preview.out).toMatch(/static web app/);
     expect(preview.out).toMatch(/not saved/);
     expect(fs.existsSync(path.join(r, 'Catalog', 'user', 'site.json'))).toBe(false);
