@@ -1,8 +1,8 @@
 name: CI
 
-# The repository is private, so these runs use up a small monthly allowance, and GitHub counts a Windows minute
-# twice and a Mac minute ten times. Nothing starts by itself except for a release (a v* tag). Run the tests on
-# your own computer, and start one of these by hand only for what that cannot show.
+# Standard runners are free while the repository is public. A private one has a small monthly allowance, in which
+# GitHub counts a Windows minute twice and a Mac minute ten times. Nothing starts by itself except for a release
+# (a v* tag). Run the tests on your own computer, and start one of these by hand for what that cannot show.
 on:
   push:
     tags: ['v*']

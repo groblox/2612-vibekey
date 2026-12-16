@@ -247,4 +247,4 @@ The open list, category or app is in the address (`#/installed`, `#/discover/Net
 | `scripts/smoke-convert.mjs` | Real conversions with those installs, every format offered |
 | `scripts/smoke-package.mjs` | The finished download, used in an empty folder: start, install, start again, quit |
 
-CI (`.github/workflows/ci.yml`): nothing runs on a push or a pull request, because the private repository has a small monthly allowance of minutes. By hand (`gh workflow run ci.yml -f what=… -f os=… -f apps=…`) it runs `tests` or `installs` on one system, or builds and tries both `downloads`. A `v*` tag tests on Windows and macOS, builds and tries both programs and puts them in a GitHub release.
+CI (`.github/workflows/ci.yml`): nothing runs on a push or a pull request. By hand (`gh workflow run ci.yml -f what=… -f os=… -f apps=…`) it runs `tests` or `installs` on one system, or builds and tries both `downloads`. A `v*` tag tests on Windows and macOS, builds and tries both programs and puts them in a GitHub release.
