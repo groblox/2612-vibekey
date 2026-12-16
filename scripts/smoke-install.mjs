@@ -180,7 +180,7 @@ for (const { manifest: m } of apps) {
     console.log(`ok   ${m.id.padEnd(18)} ${String(r.version).padEnd(18)} ${note}`);
   } catch (e) {
     failures.push(m.id);
-    console.log(`FAIL ${m.id.padEnd(18)} ${e.message.slice(0, 600)}`);
+    console.log(`FAIL ${m.id.padEnd(18)} ${e.message.slice(0, 2000)}`);
   }
 }
 
