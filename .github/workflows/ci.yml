@@ -1,11 +1,11 @@
 name: CI
 
-# Standard runners are free while the repository is public. A private one has a small monthly allowance, in which
-# GitHub counts a Windows minute twice and a Mac minute ten times. Nothing starts by itself except for a release
-# (a v* tag). Run the tests on your own computer, and start one of these by hand for what that cannot show.
+# Standard runners are free while the repository is public. Pull requests run the `check` job;
+# releases (`v*` tags) also build and publish downloads; `install-smoke` and manual runs use `workflow_dispatch`.
 on:
   push:
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
     inputs:
       what:
@@ -33,11 +33,11 @@ concurrency:
 
 jobs:
   check:
-    if: github.event_name == 'push' || inputs.what == 'tests'
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || inputs.what == 'tests'
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'push' && '["windows-latest", "macos-latest"]' || format('["{0}"]', inputs.os)) }}
+        os: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '["windows-latest", "macos-latest"]' || format('["{0}"]', inputs.os)) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -75,6 +75,7 @@ jobs:
           hdiutil attach "$RUNNER_TEMP/usb.sparseimage" -mountpoint /Volumes/USB322FD
           mount | grep USB322FD
           echo "VIBEKEY_SMOKE_DIR=/Volumes/USB322FD" >> "$GITHUB_ENV"
+          echo "VIBEKEY_SMOKE_KEEP=1" >> "$GITHUB_ENV"
       - run: npm run test:install -- $APPS
         shell: bash
         env:
@@ -85,7 +86,9 @@ jobs:
         shell: bash
         run: |
           echo "files named ._ : $(find /Volumes/USB322FD -name '._*' | wc -l)"
-          find /Volumes/USB322FD -type l | head -5
+          find /Volumes/USB322FD -type l | head -20
+          rm -rf /Volumes/USB322FD/vibekey-smoke-*
+          hdiutil detach /Volumes/USB322FD -force || true
 
   # The two downloads people get. Started by hand they are left under "Artifacts"; a v* tag puts them in a release.
   package:

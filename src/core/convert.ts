@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findByGlob, type Engine } from './engine.js';
 import { systemTar } from './extract.js';
-import { discard } from './paths.js';
+import { discard, isAppleDouble } from './paths.js';
 
 // Converts files by driving portable tools of the catalog. Which tool does what is the table RULES below; a tool
 // is only needed (and only then installed) for the conversions that use it.
@@ -154,7 +154,7 @@ export class Converter {
         fs.mkdirSync(dir);
         await this.run(toolOf(step) as Step, input, target, dir, base, opts);
         opts.signal?.throwIfAborted();
-        const made = fs.readdirSync(dir).filter((n) => fs.statSync(path.join(dir, n)).size > 0);
+        const made = fs.readdirSync(dir).filter((n) => !isAppleDouble(n) && n !== '.DS_Store' && fs.statSync(path.join(dir, n)).size > 0);
         if (!made.length) throw new Error('Nothing came out of this conversion. The file may be damaged or protected.');
         if (i < steps.length - 1) {
           input = path.join(dir, made[0]!);

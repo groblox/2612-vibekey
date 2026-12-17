@@ -325,6 +325,7 @@ export class Engine {
   prepareLaunch(id: string): void {
     const m = this.getInstalled(id)?.manifest;
     if (m?.type === 'github-installer') this.relocate(m);
+    else if (m?.type === 'github-repo') this.relocateRepoVenv(m);
   }
 
   private relocate(m: GithubInstallerManifest): void {
@@ -332,6 +333,20 @@ export class Engine {
     const home = installerHome(this.paths, m.id);
     const marker = path.relative(this.paths.root, home).split(path.sep).join('/');
     relocateVenv(resolveInside(home, m.venv, 'venv'), home, marker, this.platform);
+  }
+
+  private uvVenv(m: GithubRepoManifest, appRoot: string = this.appDir(m.id)): string | null {
+    const raw = m.env?.UV_PROJECT_ENVIRONMENT;
+    if (!raw) return null;
+    const venv = expandPlaceholders(raw, this.placeholders(m.id, appRoot));
+    return isInside(this.paths.root, venv) ? venv : null;
+  }
+
+  private relocateRepoVenv(m: GithubRepoManifest, appRoot?: string): void {
+    const venv = this.uvVenv(m, appRoot);
+    if (!venv) return;
+    const marker = path.relative(this.paths.root, this.paths.data).split(path.sep).join('/');
+    relocateVenv(venv, this.paths.data, marker, this.platform);
   }
 
   hasRollback(id: string): boolean {
@@ -918,10 +933,13 @@ export class Engine {
   }
 
   private async runSetup(m: GithubRepoManifest, cwd: string, progress: ProgressFn): Promise<void> {
+    if (m.setup?.length) this.relocateRepoVenv(m, cwd);
     for (const step of m.setup ?? []) {
       progress({ phase: 'setup', message: [step.command, ...(step.args ?? [])].join(' ') });
       await runCommand(step.command, step.args ?? [], { cwd, env: this.withManifestEnv(m, this.withNeeds(m.id, this.baseEnv(m.id)), this.placeholders(m.id, cwd)) });
     }
+    const venv = m.setup?.length ? this.uvVenv(m, cwd) : null;
+    if (venv) pinVenv(venv, this.platform);
   }
 
   private async gitPullUpdate(m: GithubRepoManifest, installed: InstalledInfo, progress: ProgressFn = () => undefined): Promise<OperationResult> {

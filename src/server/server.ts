@@ -11,7 +11,7 @@ import { inspectGithub } from '../core/inspect.js';
 import { folderCommand, launchApp, openExternal, openFolder, type LaunchContext } from '../core/launch.js';
 import { CATEGORIES } from '../core/manifest.js';
 import { KIWIX, Maps, readName, type MapsOptions } from '../core/maps.js';
-import { discard, programDir } from '../core/paths.js';
+import { discard, isAppleDouble, programDir } from '../core/paths.js';
 import { Pictures, type Answer, type PicturesOptions, type Question } from '../core/picture.js';
 import { defaultSpawner } from '../core/proc.js';
 import { tempRecording, transcribe, voiceStatus, type Segment, type TranscribeOptions } from '../core/voice.js';
@@ -241,7 +241,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       async (file, signal, progress, job) => {
         const made = await converter.convert(file, name, to, { signal, onProgress: (done) => progress({ phase: 'setup', received: done, total: 1 }) });
         const st = fs.statSync(made);
-        job.made = { name: path.basename(made), ...(st.isDirectory() ? { files: fs.readdirSync(made).length } : { size: st.size }) };
+        job.made = { name: path.basename(made), ...(st.isDirectory() ? { files: fs.readdirSync(made).filter((n) => !isAppleDouble(n) && n !== '.DS_Store').length } : { size: st.size }) };
       },
     );
   };
