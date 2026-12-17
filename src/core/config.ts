@@ -6,7 +6,7 @@ export interface VibeKeyConfig {
   host: string;
   port: number;
   pinned: string[];
-  /** Catalog file (name without .json) -> enabled. Unknown catalogs default to enabled, except `examples-*`. */
+  /** Catalog file (name without .json) -> enabled. Unknown catalogs default to enabled, except `examples-*` and `mine`. */
   catalogs: Record<string, boolean>;
   /** Allow falling back to `gh auth token` for GitHub API rate limits. */
   useGhToken: boolean;
@@ -19,7 +19,7 @@ export const DEFAULT_CONFIG: VibeKeyConfig = {
   host: '127.0.0.1',
   port: 4490,
   pinned: [],
-  catalogs: { starter: true, 'examples-ben-vibe': false },
+  catalogs: { starter: true, mine: false, 'examples-ben-vibe': false },
   useGhToken: true,
   appMode: true,
 };

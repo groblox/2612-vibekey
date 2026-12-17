@@ -17,8 +17,8 @@ let browser: Browser;
 let root: string;
 const launched: { file: string; args: string[] }[] = [];
 const shots = path.resolve('test-results');
-/** The shipped entries (starter and my tools) that have a build for the machine running the test. */
-const HERE = ['starter.json', 'mine.json']
+/** The shipped starter entries that have a build for the machine running the test. */
+const HERE = ['starter.json']
   .flatMap((f) => (JSON.parse(fs.readFileSync(path.join(programDir(), 'Catalog', f), 'utf8')) as { entries: unknown[] }).entries)
   .map(assertManifest)
   .filter((m) => forPlatform(m));

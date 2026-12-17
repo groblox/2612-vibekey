@@ -28,7 +28,7 @@ function readJson(file: string): unknown {
 
 function isEnabled(cfg: VibeKeyConfig, name: string): boolean {
   if (name in cfg.catalogs) return cfg.catalogs[name] === true;
-  return !name.startsWith('examples-');
+  return !name.startsWith('examples-') && name !== 'mine';
 }
 
 /** Load `Catalog/*.json` (curated lists, toggleable) plus `Catalog/user/*.json` (saved add-github manifests). */

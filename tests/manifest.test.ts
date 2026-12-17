@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { loadCatalog } from '../src/core/catalog.js';
+import { DEFAULT_CONFIG } from '../src/core/config.js';
 import { CATEGORIES, assertManifest, isExternalReference, validateManifest, forPlatform } from '../src/core/manifest.js';
-import { programDir } from '../src/core/paths.js';
+import { programDir, rootPaths } from '../src/core/paths.js';
 
 const base = { id: 'demo', name: 'Demo', description: 'd', category: 'AI & Dev' };
 const release = { ...base, type: 'github-release', repo: 'acme/demo', asset: { pattern: 'demo-*.zip' }, launch: { kind: 'exe', path: 'demo.exe' } };
@@ -127,5 +129,50 @@ describe('shipped catalogs', () => {
     const parsed = load('examples-ben-vibe.json').entries.map(assertManifest);
     expect(parsed.map((m) => m.id).sort()).toEqual(['dji-sightline', 'finance-trackr', 'musicfixer', 'riffle', 'woodland-rts']);
     expect(parsed.every((m) => m.type === 'local-app')).toBe(true);
+  });
+
+  it('ripgrep-all wraps rga with portable config/cache paths without overriding HOME, and sibling tools isolate state', () => {
+    const byId = new Map(load('starter.json').entries.map(assertManifest).map((m) => [m.id, m]));
+    const rga = byId.get('ripgrep-all')!;
+    for (const arch of ['arm64', 'x64'] as const) {
+      const mac = forPlatform(rga, 'darwin', arch)!;
+      expect(mac.launch).toMatchObject({ kind: 'exe', path: 'bin/rga', console: true });
+      const wrapper = mac.files?.['bin/rga'];
+      expect(wrapper).toContain('#!/bin/sh');
+      expect(wrapper).toContain('--rga-config-file');
+      expect(wrapper).toContain('--rga-cache-path');
+      expect(wrapper).toContain('VIBEKEY_DATA_DIR');
+      expect(wrapper).not.toMatch(/\bHOME=/);
+    }
+    expect(forPlatform(rga, 'win32', 'x64')).toBeNull();
+
+    const dngrep = forPlatform(byId.get('dngrep')!, 'win32', 'x64')!;
+    expect(dngrep.files).toEqual({ 'dnGrep.Settings.dat': '' });
+    expect(dngrep.persist).toContain('dnGrep.Settings.dat');
+
+    expect(byId.get('nodejs')!.env).toMatchObject({
+      NPM_CONFIG_CACHE: '{cache}/npm-cache',
+      NPM_CONFIG_USERCONFIG: '{cache}/npmrc',
+      NPM_CONFIG_UPDATE_NOTIFIER: 'false',
+    });
+    expect(byId.get('yt-dlp')!.env).toMatchObject({
+      XDG_CONFIG_HOME: '{data}/config',
+      XDG_CACHE_HOME: '{data}/cache',
+    });
+    expect(byId.get('mpv')!.env).toMatchObject({
+      MPV_HOME: '{data}/config',
+    });
+  });
+
+  it('mine catalog is disabled by default and opt-in when enabled', () => {
+    expect(DEFAULT_CONFIG.catalogs.mine).toBe(false);
+    const p = rootPaths(programDir());
+    const off = loadCatalog(p, DEFAULT_CONFIG, 'win32', 'x64');
+    expect(off.sources.find((s) => s.name === 'mine')?.enabled).toBe(false);
+    expect(off.entries.some((e) => e.id === 'thermal-printer-mcp')).toBe(false);
+
+    const on = loadCatalog(p, { ...DEFAULT_CONFIG, catalogs: { ...DEFAULT_CONFIG.catalogs, mine: true } }, 'win32', 'x64');
+    expect(on.sources.find((s) => s.name === 'mine')?.enabled).toBe(true);
+    expect(on.entries.some((e) => e.id === 'thermal-printer-mcp')).toBe(true);
   });
 });
