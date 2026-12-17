@@ -1,6 +1,6 @@
 # Handoff
 
-State of VibeKey as of **2026-12-16**, with everything merged. Version 1.3.1 is released for Windows; the newest Mac program is still 1.0.0. For whoever picks this up next, person or coding agent.
+State of VibeKey as of **2026-12-16**, with everything merged. Version 1.3.2 is released for Windows and macOS. For whoever picks this up next, person or coding agent.
 
 ## Start here
 
@@ -17,9 +17,9 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 
 ## Where things stand
 
-- Release 1.0.0 ends at PR #24 and holds both programs. Release 1.1.0 adds Picture ID and Maps and was built on the development PC, so it holds only the Windows program; so do 1.2.0, which adds maps of single US states, 1.3.0, which installs what apps run on (#32) along with them, and 1.3.1, which stops offering llama.cpp on Intel Macs (#34). The Mac one has to be built on a Mac, and GitHub still refused to start a job on 2026-12-16.
+- Release 1.0.0 ends at PR #24 and holds both programs. Release 1.1.0 adds Picture ID and Maps and was built on the development PC, so it holds only the Windows program; so do 1.2.0, which adds maps of single US states, 1.3.0, which installs what apps run on (#32) along with them, and 1.3.1, which stops offering llama.cpp on Intel Macs (#34). 1.3.2 holds both programs again, and fixes what the Mac runs found (#36).
 - Catalogs: 36 entries in `starter.json`, 2 in `mine.json`, 5 templates in `examples-ben-vibe.json` (off).
-- The repository is private.
+- The repository is public since 2026-12-16, which is why CI costs nothing.
 
 | Change | PR |
 |---|---|
@@ -102,7 +102,9 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 
 ## What has been verified
 
-**Automated:** 399 tests pass with 3 skipped on the development PC. The live test (101 checks) passed. CI passed in full for #24: the tests on three systems, and on Windows and both kinds of Mac a real install of every public tool and over 100 real conversions each.
+**Automated:** 400 tests pass with 3 skipped on the development PC. The live test (101 checks) passed.
+
+**On GitHub's Macs, 2026-12-16:** the tests (402 pass, 1 skipped); a real install of every public tool on Apple silicon and Intel, with 107 conversions on each, Picture ID answering a question and speech to text transcribing; ripgrep-all finding words inside a PDF on both; the program built, and tried on both. CI passed in full for #24: the tests on three systems, and on Windows and both kinds of Mac a real install of every public tool and over 100 real conversions each.
 
 **CI did not run for Picture ID (#25).** GitHub refused to start the jobs because of a payment problem or spending limit on the account. Its tests and its real install, download included, passed on the development PC only. The same goes for Maps (#28).
 
@@ -123,8 +125,8 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 
 **Never verified:**
 
-- Picture ID and Maps on any Mac.
-- On a Mac, what apps run on: ripgrep-all with ripgrep, Pandoc and Xpdf (its `pdftotext` script was only tried in Git Bash with the Windows build), Node.js, uv, and the Rosetta question. The Mac builds were unpacked on Windows, not run.
+- Maps on any Mac, and the Picture ID and Voice to text pages in the packaged Mac program.
+- The Rosetta question on an Apple silicon Mac that does not have Rosetta yet.
 - A video rendered by GPStitch.
 - A map above 4 GB, and the warning for FAT32 drives.
 - Anything on a Mac by a person. CI checks installation, not use.
@@ -146,11 +148,12 @@ Roughly in order of how much they would hurt.
 2. **A busy port is mistaken for the app** (`launch.ts`): if anything answers on `openUrl`, that page is opened.
 3. **Pinned downloads age silently.** Nothing reports a newer Kiwix, TestDisk, Xpdf, LibreOffice, sherpa-onnx or Picture ID's llama.cpp, or a newer Node.js for the product (`scripts/package.mjs`).
 4. The macOS TestDisk and PhotoRec builds are Intel only and will stop working if Rosetta goes away.
-5. `package.json` says MIT but there is no `LICENSE` file.
+5. `package.json` says MIT but there is no `LICENSE` file, and the repository is now public.
+6. ripgrep-all writes a config file and a cache to the user's Library folder on a Mac (#37).
 
 ## Possible next steps
 
-- The Mac program of the newest version: when GitHub's minutes are back, ask the owner, start the workflow by hand on `main` with `downloads`, try the result, and add it to the release (`gh release upload`).
+- Keep ripgrep-all inside the portable folder (#37).
 - Next release: raise the version in `package.json` and push a tag such as `v1.4.0`. CI builds and tests both programs and attaches them to a GitHub release. To release by hand without starting a run, put `[skip ci]` in the message of the commit that gets the tag.
 - Countries from Geofabrik too, for their better search and to make Kiwix unnecessary for maps: it has the same files for other countries. Letters other than Latin would have to be added to `ui/vendor/fonts/`.
 - Searching for a house number: the map files have the numbers without their street.
@@ -162,7 +165,7 @@ Roughly in order of how much they would hurt.
 ## Working on it
 
 - Branch, run `npm run check`, and open a pull request that says `Closes #<issue>`. CI does not start by itself: see the next point.
-- **CI has to stay free.** In December 2026 about 130 jobs on pull requests used up the month's allowance (roughly 2,000 minutes, with Windows counted twice and Mac ten times), and GitHub then refused every job. One release run costs about 50 of those minutes; a full set of installs on three systems about 85. Start one by hand only for what needs a Mac, for example `gh workflow run ci.yml --ref <branch> -f what=installs -f os=macos-latest -f apps=picture-id`.
+- **CI has to stay free.** It is while the repository is public. While it was private, about 130 jobs on pull requests used up a month's allowance in December 2026, and GitHub then refused every job. Start one by hand for what needs a Mac, for example `gh workflow run ci.yml --ref <branch> -f what=installs -f os=macos-latest -f apps=picture-id`.
 - The default tests never touch the network. Keep it that way.
 - Test real installs in a throwaway root (`--root` or `new Engine({ root })`), not in your working copy.
 - After launching things in a test, close the terminal windows too, or the folder cannot be deleted.

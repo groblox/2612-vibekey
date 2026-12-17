@@ -25,4 +25,4 @@ VibeKey: a LiberKey-inspired portable launcher + GitHub auto-updating package hu
 
 - Work on feature branches and open PRs referencing `Closes #<issue>`.
 - Run the test suite before opening a PR.
-- GitHub Actions must cost nothing: the owner does not pay for it, and the private repository has a small monthly allowance that Mac minutes use up ten times as fast. Nothing runs on a push or a PR. Test on this computer; start the workflow by hand only for what needs a Mac, one system and the fewest apps that will do, and ask the owner first. A `v*` tag starts a full release run.
+- GitHub Actions must cost nothing: the owner does not pay for it. The repository is public (since 2026-12-16), so standard runners are free; larger runners are not. Nothing runs on a push or a PR. Test on this computer first, and start the workflow by hand for what needs a Mac. A `v*` tag starts a full release run. If the repository is ever made private again, the monthly allowance is small and Mac minutes use it up ten times as fast, so ask the owner before a run.

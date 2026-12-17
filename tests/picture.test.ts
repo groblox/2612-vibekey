@@ -131,6 +131,14 @@ describe('asking about a picture', () => {
     await p.close();
   });
 
+  it('does not pass on the system converter\'s own words for a file that is not a picture', async () => {
+    // A Mac hands anything called .png to sips. Elsewhere there is no sips, which fails just as well.
+    const p = new Pictures(makeEngine(makeRoot([manifest()]), mock, { platform: 'darwin' }));
+    const notes = path.join(tmpDir(), 'notes.png');
+    fs.writeFileSync(notes, 'text');
+    await expect(p.prepare(notes)).rejects.toThrow('This is not a picture VibeKey can read.');
+  });
+
   it('explains a missing model, and a file that is not a picture', async () => {
     const { engine, data } = await setup();
     const p = new Pictures(engine, { spawnImpl: fake });

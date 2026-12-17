@@ -128,6 +128,8 @@ export class Pictures {
       return { file: await this.converter.convert(file, `picture.${from}`, to, { outDir: dir }), clean };
     } catch (e) {
       clean();
+      // The converter's own words are for someone converting a file, not for someone who chose a picture.
+      if (!kind && !target.needs.length) throw new Error('This is not a picture VibeKey can read.', { cause: e });
       throw e;
     }
   }
