@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -437,10 +438,13 @@ function hdiutil(args: string[]): Promise<void> {
   });
 }
 
-/** Mount a disk image read-only, copy the application(s) out of it and unmount. */
+/**
+ * Mount a disk image read-only, copy the application(s) out of it and unmount.
+ * The mount point is on the Mac's own disk, only for as long as the copy takes: macOS refuses to mount an image
+ * on a folder of a USB drive ("Permission denied"). The image itself and the copy stay where they are.
+ */
 export async function extractDmg(dmgFile: string, destDir: string): Promise<void> {
-  const mount = `${destDir}.mnt`;
-  fs.mkdirSync(mount, { recursive: true });
+  const mount = fs.mkdtempSync(path.join(os.tmpdir(), 'vibekey-dmg-'));
   let attached = false;
   try {
     await hdiutil(['attach', '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', mount, dmgFile]);
@@ -454,7 +458,7 @@ export async function extractDmg(dmgFile: string, destDir: string): Promise<void
     try {
       fs.rmdirSync(mount); // never recursive: it may still be a mounted volume
     } catch {
-      /* left for staging cleanup */
+      /* the system clears its temporary folder */
     }
   }
 }
