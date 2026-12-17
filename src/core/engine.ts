@@ -24,7 +24,7 @@ import {
   type PackageManifest,
 } from './manifest.js';
 import { copyFoundModel, listFiles, modelDir, modelPlaces, presentModel, sha256File, verifiedModel } from './models.js';
-import { dirSize, ensureRoot, isInside, resolveInside, rootPaths, type RootPaths } from './paths.js';
+import { dirSize, ensureRoot, isAppleDouble, isInside, resolveInside, rootPaths, type RootPaths } from './paths.js';
 import { git, gitAvailable, prependPath, runCommand, runScript, type ScriptRunner } from './proc.js';
 import {
   loadUpdateCache,
@@ -865,7 +865,7 @@ export class Engine {
         return;
       }
       // Some releases wrap a tarball inside a zip (mpv's macOS build).
-      const [only, ...others] = fs.readdirSync(stage);
+      const [only, ...others] = fs.readdirSync(stage).filter((n) => !isAppleDouble(n));
       if (only && !others.length && /\.(tar\.gz|tgz)$/i.test(only)) {
         const inner = `${dl}.inner`;
         fs.renameSync(path.join(stage, only), inner);
@@ -1227,7 +1227,7 @@ export class Engine {
       .map((a) => ({ id: a.manifest.id, version: a.installed!.version, type: a.installed!.type }));
     const userManifests: unknown[] = [];
     try {
-      for (const f of fs.readdirSync(this.paths.userCatalog).filter((n) => n.endsWith('.json'))) {
+      for (const f of fs.readdirSync(this.paths.userCatalog).filter((n) => n.endsWith('.json') && !isAppleDouble(n))) {
         userManifests.push(JSON.parse(fs.readFileSync(path.join(this.paths.userCatalog, f), 'utf8')));
       }
     } catch {
@@ -1296,6 +1296,7 @@ export function findByGlob(dir: string, pattern: string): string | null {
     } catch {
       return null;
     }
+    entries = entries.filter((e) => !isAppleDouble(e.name));
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const e of entries) {
       if ((bundle ? e.isDirectory() : e.isFile()) && re.test(rel ? `${rel}/${e.name}` : e.name)) return path.join(d, e.name);

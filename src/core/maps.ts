@@ -5,7 +5,7 @@ import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { findByGlob, type Engine, type ProgressFn } from './engine.js';
-import { discard } from './paths.js';
+import { discard, isAppleDouble } from './paths.js';
 import { ended, freePort } from './proc.js';
 import { looksWhole, SEARCH, TileMaps, type Found } from './tiles.js';
 
@@ -250,7 +250,7 @@ export class Maps {
       }
     });
     return names
-      .filter((n) => n.endsWith(`.zim${suffix}`) || n.endsWith(`.mbtiles${suffix}`))
+      .filter((n) => !isAppleDouble(n) && (n.endsWith(`.zim${suffix}`) || n.endsWith(`.mbtiles${suffix}`)))
       .map((n) => ({ file: n, known: readName(n.slice(0, n.length - suffix.length)) }))
       .flatMap(({ file, known }) => (known ? [{ file, ...known, size: sizeOf(this.pathOf(file)) }] : []))
       .sort((a, b) => a.name.localeCompare(b.name, 'en') || b.version.localeCompare(a.version));

@@ -14,7 +14,7 @@ import { transcribe } from '../dist/core/voice.js';
 import { TOOLS } from '../dist/core/convert.js';
 import { smokeConvert } from './smoke-convert.mjs';
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vibekey-smoke-'));
+const root = fs.mkdtempSync(path.join(process.env.VIBEKEY_SMOKE_DIR || os.tmpdir(), 'vibekey-smoke-'));
 const engine = new Engine({ root });
 const only = process.argv.slice(2);
 const mine = new Set(JSON.parse(fs.readFileSync(path.join(engine.paths.catalog, 'mine.json'), 'utf8')).entries.map((e) => e.id));

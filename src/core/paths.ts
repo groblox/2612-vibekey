@@ -40,6 +40,9 @@ export function assertRelativeSafe(rel: unknown, label = 'path'): string {
   return segments.join('/');
 }
 
+/** macOS writes `._name` beside a file on a drive that is not APFS or HFS+ (exFAT, FAT32, NTFS). They are not part of any program. */
+export const isAppleDouble = (name: string): boolean => name.startsWith('._');
+
 /** True when `target` is `base` itself or lives underneath it. */
 export function isInside(base: string, target: string): boolean {
   const rel = path.relative(path.resolve(base), path.resolve(target));
@@ -138,7 +141,7 @@ function syncCatalogs(bundled: string, p: RootPaths): void {
     /* first run */
   }
   let changed = false;
-  for (const f of fs.readdirSync(bundled)) {
+  for (const f of fs.readdirSync(bundled).filter((n) => !isAppleDouble(n))) {
     const src = path.join(bundled, f);
     const dst = path.join(p.catalog, f);
     if (!f.endsWith('.json') || !fs.statSync(src).isFile()) continue;

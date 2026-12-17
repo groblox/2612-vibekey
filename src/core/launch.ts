@@ -5,6 +5,7 @@ import { UNSET_HOST_SETTINGS } from './contain.js';
 import { findByGlob, isAppBundle, type Engine } from './engine.js';
 import { globToRegExp, hasGlob } from './glob.js';
 import { expandPlaceholders } from './manifest.js';
+import { isAppleDouble } from './paths.js';
 import { defaultSpawner, prependPath, shellCommand, type Spawner } from './proc.js';
 
 export interface LaunchPlan {
@@ -112,7 +113,7 @@ function expandFiles(args: string[], dir: string): { args: string[]; missing?: s
   const out = args.flatMap((a) => {
     if (!hasGlob(a) || a.startsWith('-') || /[\\/]/.test(a)) return [a];
     const re = globToRegExp(a);
-    const hits = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => re.test(n) && !n.startsWith('-') && fs.statSync(path.join(dir, n)).isFile()).sort() : [];
+    const hits = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => re.test(n) && !n.startsWith('-') && !isAppleDouble(n) && fs.statSync(path.join(dir, n)).isFile()).sort() : [];
     if (!hits.length) missing ??= a;
     return hits.length ? hits : [a];
   });

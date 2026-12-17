@@ -5,7 +5,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 import yauzl from 'yauzl';
-import { assertRelativeSafe, isInside, resolveInside } from './paths.js';
+import { assertRelativeSafe, isAppleDouble, isInside, resolveInside } from './paths.js';
 
 export interface ExtractOptions {
   /** Drop a single shared top-level folder (e.g. `ffmpeg-9.1-essentials_build/`). Default true. */
@@ -466,7 +466,7 @@ export async function gunzipFiles(dir: string, maxTotalBytes = 1024 ** 3): Promi
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) await gunzipFiles(full, maxTotalBytes);
-    if (!e.isFile() || !/\.gz$/i.test(e.name) || /\.tar\.gz$/i.test(e.name)) continue;
+    if (!e.isFile() || isAppleDouble(e.name) || !/\.gz$/i.test(e.name) || /\.tar\.gz$/i.test(e.name)) continue;
     const target = full.slice(0, -3);
     if (fs.existsSync(target)) continue;
     await pipeline(fs.createReadStream(full), createGunzip(), limit(maxTotalBytes), fs.createWriteStream(target, { flags: 'wx' }));
