@@ -917,7 +917,7 @@
       "type": "github-release",
       "repo": "astral-sh/uv",
       "asset": { "pattern": "uv-x86_64-pc-windows-msvc.zip" },
-      "env": { "UV_CACHE_DIR": "{cache}/packages", "UV_PYTHON_INSTALL_DIR": "{cache}/python", "UV_TOOL_DIR": "{cache}/tools", "UV_PYTHON_PREFERENCE": "only-managed", "UV_PYTHON_INSTALL_REGISTRY": "0", "UV_PYTHON_INSTALL_BIN": "0" },
+      "env": { "UV_CACHE_DIR": "{cache}/packages", "UV_PYTHON_INSTALL_DIR": "{cache}/python", "UV_TOOL_DIR": "{cache}/tools", "UV_TOOL_BIN_DIR": "{cache}/bin", "UV_PYTHON_PREFERENCE": "only-managed", "UV_PYTHON_INSTALL_REGISTRY": "0", "UV_PYTHON_INSTALL_BIN": "0", "UV_LINK_MODE": "copy", "UV_NO_CONFIG": "1", "PYTHONNOUSERSITE": "1" },
       "launch": { "kind": "exe", "path": "uv.exe", "args": ["--version"], "console": true },
       "homepage": "https://docs.astral.sh/uv/",
       "license": "Apache-2.0",

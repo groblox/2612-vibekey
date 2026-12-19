@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { ModelFiles, ModelSpec } from './manifest.js';
-import { resolveInside, type RootPaths } from './paths.js';
+import { isAppleDouble, resolveInside, type RootPaths } from './paths.js';
 
 // Large data files a tool cannot work without (`models` in a manifest). They live in Data/<id>/models/, so
 // updates and rollbacks of the program leave them alone, and a copy already on the computer saves the download.
@@ -88,7 +88,7 @@ export async function listFiles(places: string[], limits: { depth?: number; entr
       } catch {
         return; // not there, or not ours to read
       }
-      entries = entries.slice(0, Math.max(0, budget));
+      entries = entries.filter((e) => !isAppleDouble(e.name)).slice(0, Math.max(0, budget));
       budget -= entries.length;
       const files = entries.filter((e) => !e.isDirectory()).map((e) => path.join(dir, e.name));
       // stat() follows links: Hugging Face links its snapshots to the real files.

@@ -14,7 +14,7 @@ import { transcribe } from '../dist/core/voice.js';
 import { TOOLS } from '../dist/core/convert.js';
 import { smokeConvert } from './smoke-convert.mjs';
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vibekey-smoke-'));
+const root = fs.mkdtempSync(path.join(process.env.VIBEKEY_SMOKE_DIR || os.tmpdir(), 'vibekey-smoke-'));
 const engine = new Engine({ root });
 const only = process.argv.slice(2);
 const mine = new Set(JSON.parse(fs.readFileSync(path.join(engine.paths.catalog, 'mine.json'), 'utf8')).entries.map((e) => e.id));
@@ -186,7 +186,7 @@ for (const { manifest: m } of apps) {
 
 if (apps.some((a) => a.manifest.id in TOOLS && !failures.includes(a.manifest.id))) {
   console.log('\nconverting:');
-  const r = await smokeConvert(engine);
+  const r = await smokeConvert(engine, [], { skipMissing: only.length > 0 });
   console.log(`${r.n} conversions ok`);
   for (const f of r.failures) console.log(`FAIL ${f.slice(0, 600)}`);
   if (r.failures.length) failures.push(`${r.failures.length} conversions`);
@@ -195,5 +195,7 @@ if (apps.some((a) => a.manifest.id in TOOLS && !failures.includes(a.manifest.id)
 const health = await engine.health();
 for (const a of health.apps.filter((x) => !x.ok)) console.log(`health: ${a.id}: ${a.problems.map((p) => p.message).join('; ')}`);
 console.log(`\n${apps.length - failures.filter((f) => apps.some((a) => a.manifest.id === f)).length}/${apps.length} installed and verified on ${process.platform}-${process.arch}.${failures.length ? ` Failed: ${failures.join(', ')}` : ''}`);
-fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+if (process.env.VIBEKEY_SMOKE_KEEP !== '1') {
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
 process.exit(failures.length || !health.healthy ? 1 : 0);

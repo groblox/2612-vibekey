@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { VibeKeyConfig } from './config.js';
 import { forPlatform, validateManifest, type PackageManifest } from './manifest.js';
-import type { RootPaths } from './paths.js';
+import { isAppleDouble, type RootPaths } from './paths.js';
 
 export interface CatalogSource {
   name: string;
@@ -57,7 +57,7 @@ export function loadCatalog(p: RootPaths, cfg: VibeKeyConfig, platform: string =
 
   let files: string[] = [];
   try {
-    files = fs.readdirSync(p.catalog).filter((f) => f.toLowerCase().endsWith('.json')).sort();
+    files = fs.readdirSync(p.catalog).filter((f) => f.toLowerCase().endsWith('.json') && !isAppleDouble(f)).sort();
   } catch {
     /* no catalog dir */
   }
@@ -88,7 +88,7 @@ export function loadCatalog(p: RootPaths, cfg: VibeKeyConfig, platform: string =
 
   let userFiles: string[] = [];
   try {
-    userFiles = fs.readdirSync(p.userCatalog).filter((f) => f.toLowerCase().endsWith('.json')).sort();
+    userFiles = fs.readdirSync(p.userCatalog).filter((f) => f.toLowerCase().endsWith('.json') && !isAppleDouble(f)).sort();
   } catch {
     /* none */
   }

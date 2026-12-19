@@ -1,11 +1,11 @@
 name: CI
 
-# Standard runners are free while the repository is public. A private one has a small monthly allowance, in which
-# GitHub counts a Windows minute twice and a Mac minute ten times. Nothing starts by itself except for a release
-# (a v* tag). Run the tests on your own computer, and start one of these by hand for what that cannot show.
+# Standard runners are free while the repository is public. Pull requests run the `check` job;
+# releases (`v*` tags) also build and publish downloads; `install-smoke` and manual runs use `workflow_dispatch`.
 on:
   push:
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
     inputs:
       what:
@@ -21,18 +21,23 @@ on:
       apps:
         description: Only these apps, for installs (ids with spaces between; empty for all)
         type: string
+      drive:
+        description: Where installs go. On a Mac, a disk formatted like a USB stick is made first
+        type: choice
+        options: [internal, exfat, fat32]
+        default: internal
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.what }}-${{ inputs.os }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.what }}-${{ inputs.os }}-${{ inputs.drive }}
   cancel-in-progress: true
 
 jobs:
   check:
-    if: github.event_name == 'push' || inputs.what == 'tests'
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || inputs.what == 'tests'
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'push' && '["windows-latest", "macos-latest"]' || format('["{0}"]', inputs.os)) }}
+        os: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '["windows-latest", "macos-latest"]' || format('["{0}"]', inputs.os)) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -59,11 +64,31 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # A USB stick is usually exFAT or FAT32, where macOS writes a `._` file beside files and links do not exist.
+      - name: Make a disk formatted like a USB stick
+        if: inputs.drive != 'internal' && runner.os == 'macOS'
+        shell: bash
+        env:
+          FORMAT: ${{ inputs.drive == 'fat32' && 'MS-DOS FAT32' || 'ExFAT' }}
+        run: |
+          hdiutil create -size 10g -fs "$FORMAT" -volname USB322FD -layout MBRSPUD -type SPARSE "$RUNNER_TEMP/usb"
+          hdiutil attach "$RUNNER_TEMP/usb.sparseimage" -mountpoint /Volumes/USB322FD
+          mount | grep USB322FD
+          echo "VIBEKEY_SMOKE_DIR=/Volumes/USB322FD" >> "$GITHUB_ENV"
+          echo "VIBEKEY_SMOKE_KEEP=1" >> "$GITHUB_ENV"
       - run: npm run test:install -- $APPS
         shell: bash
         env:
           APPS: ${{ inputs.apps }}
           GITHUB_TOKEN: ${{ github.token }}
+      - name: What macOS left on the disk
+        if: always() && inputs.drive != 'internal' && runner.os == 'macOS'
+        shell: bash
+        run: |
+          echo "files named ._ : $(find /Volumes/USB322FD -name '._*' | wc -l)"
+          find /Volumes/USB322FD -type l | head -20
+          rm -rf /Volumes/USB322FD/vibekey-smoke-*
+          hdiutil detach /Volumes/USB322FD -force || true
 
   # The two downloads people get. Started by hand they are left under "Artifacts"; a v* tag puts them in a release.
   package:

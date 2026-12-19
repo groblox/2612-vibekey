@@ -24,7 +24,7 @@ const LOOKS = {
   txt: text, md: text, tex: has('\\documentclass'), rst: text, csv: text,
 };
 
-export async function smokeConvert(engine, only = []) {
+export async function smokeConvert(engine, only = [], { skipMissing = false } = {}) {
   const c = new Converter(engine);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vibekey-convert-'));
   const file = (name, data) => (fs.writeFileSync(path.join(dir, name), data), path.join(dir, name));
@@ -73,7 +73,7 @@ export async function smokeConvert(engine, only = []) {
       const done = [];
       for (const t of c.targets(ext)) {
         if (t.needs.length) {
-          failures.push(`${ext} to ${t.to}: ${t.needs.join(', ')} not installed`);
+          if (!skipMissing) failures.push(`${ext} to ${t.to}: ${t.needs.join(', ')} not installed`);
           continue;
         }
         try {
@@ -84,7 +84,7 @@ export async function smokeConvert(engine, only = []) {
           failures.push(`${ext} to ${t.to}: ${e.message}`);
         }
       }
-      console.log(`  ${ext}: ${done.join(', ')}`);
+      if (done.length) console.log(`  ${ext}: ${done.join(', ')}`);
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
