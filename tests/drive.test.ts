@@ -295,6 +295,7 @@ describe('files a Mac leaves beside the real ones on a USB drive', () => {
       expect(state1.catalogErrors).toEqual([]);
       expect(state1.catalogs.find((c) => c.name === 'starter')?.enabled).toBe(true);
       expect(state1.catalogs.find((c) => c.name === 'mine')?.enabled).toBe(false);
+      expect(state1.apps.some((a) => a.id === 'jardin')).toBe(false);
       expect(state1.apps.some((a) => a.id === 'thermal-printer-mcp')).toBe(false);
 
       const res = await fetch(`${srv.url}/api/catalogs`, {
@@ -305,7 +306,8 @@ describe('files a Mac leaves beside the real ones on a USB drive', () => {
       expect(res.status).toBe(200);
       const state2 = (await res.json()) as typeof state1;
       expect(state2.catalogs.find((c) => c.name === 'mine')?.enabled).toBe(true);
-      expect(state2.apps.some((a) => a.id === 'thermal-printer-mcp')).toBe(true);
+      expect(state2.apps.some((a) => a.id === 'jardin')).toBe(true);
+      if (process.platform === 'win32') expect(state2.apps.some((a) => a.id === 'thermal-printer-mcp')).toBe(true);
     } finally {
       await srv.close();
     }
