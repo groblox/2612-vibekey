@@ -86,7 +86,7 @@ jobs:
         shell: bash
         run: |
           echo "files named ._ : $(find /Volumes/USB322FD -name '._*' | wc -l)"
-          find /Volumes/USB322FD -type l | head -20
+          { find /Volumes/USB322FD -type l || true; } | head -n 20
           rm -rf /Volumes/USB322FD/vibekey-smoke-*
           hdiutil detach /Volumes/USB322FD -force || true
 

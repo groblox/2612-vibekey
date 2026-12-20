@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -68,6 +68,8 @@ export interface MapsOptions {
   fetchImpl?: typeof fetch;
   /** How Kiwix's server is started; replaced in tests. */
   spawnImpl?: typeof spawn;
+  /** How macOS mount type is checked before a 4 GB+ map download; replaced in tests. */
+  darwinFsType?: (dir: string) => string | null;
   stallMs?: number;
   /** Wait before trying again after a broken connection; doubles every time. */
   retryMs?: number;
@@ -402,7 +404,13 @@ export class Maps {
     const disk = fs.statfsSync(this.engine.paths.data);
     const free = disk.bavail * disk.bsize;
     if (total - have > free) throw new Final(`This map needs ${gb(total - have)} and the drive has ${gb(free)} free.`);
-    if (total < 4 * GIB || this.engine.platform !== 'win32') return;
+    if (total < 4 * GIB) return;
+    if (this.engine.platform === 'darwin') {
+      // FAT32 (msdos) rejects 4 GB+ files; check mount type without writing a 4 GB file on exFAT sticks.
+      if ((this.opts.darwinFsType ?? darwinFsType)(this.engine.paths.data) === 'msdos') throw new Final(LARGE_FILES);
+      return;
+    }
+    if (this.engine.platform !== 'win32') return;
     // FAT32, on many USB sticks, has no files this large. Better to find out now than after four gigabytes.
     const probe = path.join(this.engine.paths.data, '.large');
     try {
@@ -530,6 +538,31 @@ export class Maps {
     }
     child.kill();
     throw new Error(`Kiwix did not start: ${log.trim().split('\n').slice(-3).join(' ') || 'it gave no reason'}`);
+  }
+}
+
+/** Parse the filesystem type (e.g. `msdos`, `exfat`, `apfs`) for `dir` from macOS `df -P` and `mount` output. */
+export function parseDarwinFsType(dfOut: string, mountOut: string): string | null {
+  const row = dfOut.trim().split(/\r?\n/).at(-1);
+  const m = row && /^(\S+)\s+\d+\s+\d+\s+\d+\s+\d+%\s+(.+)$/.exec(row);
+  if (!m) return null;
+  const [, dev, mountPoint] = m;
+  for (const line of mountOut.split(/\r?\n/)) {
+    if (!line.startsWith(`${dev} on ${mountPoint} (`)) continue;
+    const type = /\(([^,)]+)/.exec(line.slice(dev!.length + 4 + mountPoint!.length))?.[1];
+    if (type) return type.trim().toLowerCase();
+  }
+  return null;
+}
+
+function darwinFsType(dir: string): string | null {
+  if (process.platform !== 'darwin') return null;
+  try {
+    const dfOut = execFileSync('/bin/df', ['-P', dir], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const mountOut = execFileSync('/sbin/mount', [], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+    return parseDarwinFsType(dfOut, mountOut);
+  } catch {
+    return null;
   }
 }
 

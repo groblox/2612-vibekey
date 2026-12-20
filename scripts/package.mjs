@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 const NODE = 'v26.15.0';
@@ -15,13 +16,11 @@ const ARCHIVES = {
   'darwin-x64.tar.gz': '4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06',
 };
 
-process.chdir(path.join(import.meta.dirname, '..'));
-const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) process.chdir(path.join(import.meta.dirname, '..'));
+const { version } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'package.json'), 'utf8'));
 const windows = process.platform === 'win32';
-if (!windows && process.platform !== 'darwin') throw new Error('The product is built for Windows or macOS, on that system.');
-const work = path.resolve('release', 'work');
-fs.rmSync(work, { recursive: true, force: true });
-fs.mkdirSync(work, { recursive: true });
+const work = path.resolve(import.meta.dirname, '..', 'release', 'work');
 const run = (file, args) => execFileSync(file, args, { stdio: ['ignore', 'ignore', 'inherit'] });
 
 /** Windows' own tar also opens and makes zips; the one that comes with Git does not. */
@@ -47,21 +46,27 @@ async function nodeFor(build) {
   return path.join(dir, name.replace(/\.(zip|tar\.gz)$/, ''));
 }
 
+/** Collect files from `dirs` under `baseDir`, skipping user catalogs and macOS Finder/AppleDouble clutter. */
+export function collectAssetFiles(dirs = ['ui', 'Catalog'], baseDir = '.') {
+  const out = {};
+  for (const dir of dirs) {
+    const root = path.join(baseDir, dir);
+    for (const e of fs.readdirSync(root, { withFileTypes: true, recursive: true })) {
+      const file = path.join(e.parentPath, e.name);
+      const key = path.relative(baseDir, file).replaceAll('\\', '/');
+      if (e.isFile() && !key.startsWith('Catalog/user/') && e.name !== '.DS_Store' && !e.name.startsWith('._')) out[key] = path.resolve(file);
+    }
+  }
+  return out;
+}
+
 /** Everything the program needs besides its code, by the path it is unpacked to. */
 function assets(nodeDir) {
   const licenses = [['Node.js', path.join(nodeDir, 'LICENSE')], ...['yauzl', 'pend'].map((n) => [n, `node_modules/${n}/LICENSE`])];
   const text = path.join(work, 'licenses.txt');
   fs.writeFileSync(text, licenses.map(([n, f]) => `${n}\n${'='.repeat(n.length)}\n\n${fs.readFileSync(f, 'utf8').trim()}\n`).join('\n\n'));
   fs.appendFileSync(text, `\n\n${fs.readFileSync('ui/vendor/LICENSES.txt', 'utf8')}`);
-  const out = { 'ui/licenses.txt': text };
-  for (const dir of ['ui', 'Catalog']) {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true, recursive: true })) {
-      const file = path.join(e.parentPath, e.name);
-      const key = file.replaceAll('\\', '/');
-      if (e.isFile() && !key.startsWith('Catalog/user/')) out[key] = path.resolve(file);
-    }
-  }
-  return out;
+  return { 'ui/licenses.txt': text, ...collectAssetFiles() };
 }
 
 /** Put the code and files into a copy of Node. `host` is the Node that does it, which must be the same version. */
@@ -140,16 +145,21 @@ async function makeMac() {
   return [program, zip];
 }
 
-await build({
-  entryPoints: ['src/standalone.ts'],
-  outfile: path.join(work, 'vibekey.cjs'),
-  bundle: true,
-  minify: true,
-  platform: 'node',
-  format: 'cjs',
-  target: 'node26',
-  // There is no module address inside the program. This only has to be a valid one that matches nothing.
-  define: { 'import.meta.url': '"file:///C:/vibekey/program/core/bundle.js"' },
-  logLevel: 'warning',
-});
-for (const f of windows ? await makeWindows() : await makeMac()) console.log(`${path.relative('.', f)}  ${(fs.statSync(f).size / 1e6).toFixed(1)} MB`);
+if (isMain) {
+  if (!windows && process.platform !== 'darwin') throw new Error('The product is built for Windows or macOS, on that system.');
+  fs.rmSync(work, { recursive: true, force: true });
+  fs.mkdirSync(work, { recursive: true });
+  await build({
+    entryPoints: ['src/standalone.ts'],
+    outfile: path.join(work, 'vibekey.cjs'),
+    bundle: true,
+    minify: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node26',
+    // There is no module address inside the program. This only has to be a valid one that matches nothing.
+    define: { 'import.meta.url': '"file:///C:/vibekey/program/core/bundle.js"' },
+    logLevel: 'warning',
+  });
+  for (const f of windows ? await makeWindows() : await makeMac()) console.log(`${path.relative('.', f)}  ${(fs.statSync(f).size / 1e6).toFixed(1)} MB`);
+}

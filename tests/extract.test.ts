@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ArchiveError, extractZip, looksLikeZip } from '../src/core/extract.js';
+import { ArchiveError, extractTar, extractZip, looksLikeZip } from '../src/core/extract.js';
 import { PathSecurityError } from '../src/core/paths.js';
 import { cleanupTmp, tmpDir } from './helpers/env.js';
+import { makeTar } from './helpers/tar.js';
 import { makeZip, type ZipEntry } from './helpers/zip.js';
 
 afterEach(cleanupTmp);
@@ -45,10 +46,37 @@ describe('extractZip', () => {
     expect(fs.existsSync(path.join(dest, 'only.exe'))).toBe(true);
   });
 
-  it('ignores __MACOSX resource forks', async () => {
-    const { zip, dest } = setup([{ name: 'a.txt', data: '1' }, { name: '__MACOSX/._a.txt', data: 'junk' }]);
-    await extractZip(zip, dest);
+  it('ignores __MACOSX resource forks and .DS_Store without breaking stripTopLevel', async () => {
+    const { zip, dest } = setup([
+      { name: '.DS_Store', data: 'Bud1' },
+      { name: '__MACOSX/._pkg-1.0', data: 'junk' },
+      { name: 'pkg-1.0/' },
+      { name: 'pkg-1.0/.DS_Store', data: 'Bud1' },
+      { name: 'pkg-1.0/tool.exe', data: 'EXE' },
+    ]);
+    const r = await extractZip(zip, dest);
+    expect(r.strippedTopLevel).toBe('pkg-1.0');
+    expect(fs.readdirSync(dest)).toEqual(['tool.exe']);
     expect(fs.existsSync(path.join(dest, '__MACOSX'))).toBe(false);
+    expect(fs.existsSync(path.join(dest, '.DS_Store'))).toBe(false);
+  });
+
+  it('ignores .DS_Store in tar archives without breaking stripTopLevel', async () => {
+    const work = tmpDir();
+    const tar = path.join(work, 'a.tar');
+    fs.writeFileSync(
+      tar,
+      makeTar([
+        { name: '.DS_Store', data: 'Bud1' },
+        { name: 'pkg-1.0/' },
+        { name: 'pkg-1.0/.DS_Store', data: 'Bud1' },
+        { name: 'pkg-1.0/bin/tool', data: 'BIN', mode: 0o755 },
+      ]),
+    );
+    const dest = path.join(work, 'dest');
+    const r = await extractTar(tar, dest);
+    expect(r.strippedTopLevel).toBe('pkg-1.0');
+    expect(listAll(dest)).toEqual([path.join(dest, 'bin', 'tool')]);
   });
 });
 

@@ -6,9 +6,9 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, expect as pw } from '@playwright/test';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildSearch, mergeTiles, TileMaps } from '../src/core/tiles.js';
-import { Maps, parseIndex, readName, type MapsOptions } from '../src/core/maps.js';
+import { Maps, parseDarwinFsType, parseIndex, readName, type MapsOptions } from '../src/core/maps.js';
 import { startServer } from '../src/server/server.js';
 import { cleanupTmp, makeEngine, makeRoot } from './helpers/env.js';
 import { MockGithub } from './helpers/mockgithub.js';
@@ -205,6 +205,56 @@ describe('downloading a map', () => {
     expect((await maps.status(true)).maps).toMatchObject([{ file: ANDORRA, newer: true }]);
     await maps.get('andorra');
     expect(maps.local()).toMatchObject([{ file: newer }]);
+  });
+
+  it('detects FAT32 (msdos) on macOS before downloading a 4 GB+ map without touching exFAT/APFS', async () => {
+    const dfFat32 = 'Filesystem   512-blocks     Used Available Capacity  Mounted on\n/dev/disk4s1   20967424      128  20967296     1%    /Volumes/My USB Stick\n';
+    const mountOut = [
+      '/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)',
+      '/dev/disk4s1 on /Volumes/My USB Stick (msdos, local, nodev, nosuid, noowners)',
+      '/dev/disk5s1 on /Volumes/EXFAT (exfat, local, nodev, nosuid, noowners)',
+    ].join('\n');
+    expect(parseDarwinFsType(dfFat32, mountOut)).toBe('msdos');
+    expect(parseDarwinFsType('Filesystem 512-blocks Used Available Capacity Mounted on\n/dev/disk5s1 1 1 1 1% /Volumes/EXFAT\n', mountOut)).toBe('exfat');
+    expect(parseDarwinFsType('Filesystem 512-blocks Used Available Capacity Mounted on\n/dev/disk3s1s1 1 1 1 1% /\n', mountOut)).toBe('apfs');
+
+    const root = makeRoot([kiwix()]);
+    const macEngine = makeEngine(root, mock, { platform: 'darwin', arch: 'arm64' });
+    await macEngine.install('kiwix');
+    const big = 'maps_en_andorra_2026-06.zim';
+    const FIVE_GIB = 5 * 1024 ** 3;
+    let bodyPulled = false;
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === site.base) return new Response(`<a href="${big}">${big}</a> 2026-06-22 07:39 5.0G`);
+      if (url.endsWith('.sha256')) return new Response(`${'a'.repeat(64)}  ${big}\n`);
+      return new Response(
+        new ReadableStream(
+          {
+            pull(ctrl) {
+              bodyPulled = true;
+              ctrl.close();
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+        { status: 200, headers: { 'content-length': String(FIVE_GIB) } },
+      );
+    };
+    const statSpy = vi.spyOn(fs, 'statfsSync').mockReturnValue({ bavail: 100 * 1024 ** 3 / 4096, bsize: 4096 } as fs.StatsFs);
+    try {
+      const fatMaps = new Maps(macEngine, { index: site.base, fetchImpl: fakeFetch, retryMs: 5, darwinFsType: () => 'msdos' });
+      await expect(fatMaps.get('andorra')).rejects.toThrow(/FAT32/);
+      expect(bodyPulled).toBe(false);
+      expect(fatMaps.local('.part')).toEqual([]);
+
+      const exfatMaps = new Maps(macEngine, { index: site.base, fetchImpl: fakeFetch, retryMs: 5, darwinFsType: () => 'exfat' });
+      // Passes the FAT32 check (reaches the stream and fails on short read / checksum instead of FAT32).
+      await expect(exfatMaps.get('andorra')).rejects.not.toThrow(/FAT32/);
+      expect(bodyPulled).toBe(true);
+    } finally {
+      statSpy.mockRestore();
+    }
   });
 });
 

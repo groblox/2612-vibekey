@@ -280,7 +280,7 @@
       "repo": "phiresky/ripgrep-all",
       "asset": { "pattern": "ripgrep_all-*-aarch64-apple-darwin.tar.gz" },
       "needs": ["ripgrep", "xpdf", "pandoc"],
-      "files": { "bin/rga": "#!/bin/sh\n# Keep ripgrep-all's config and cache inside VIBEKEY_DATA_DIR instead of ~/Library.\ndir=$(CDPATH= cd -- \"$(dirname -- \"$0\")/..\" && pwd)\ndata=${VIBEKEY_DATA_DIR:-\"$dir\"}\nmkdir -p \"$data/cache\"\n[ -f \"$data/config.jsonc\" ] || printf '{}\\n' >\"$data/config.jsonc\"\nexec \"$dir/rga\" --rga-config-file \"$data/config.jsonc\" --rga-cache-path \"$data/cache\" \"$@\"\n" },
+      "files": { "bin/rga": "#!/bin/sh\n# Keep ripgrep-all's config and cache inside VIBEKEY_DATA_DIR instead of ~/Library.\ndir=$(CDPATH= cd -- \"$(dirname -- \"$0\")/..\" && pwd)\ndata=${VIBEKEY_DATA_DIR:-\"$dir\"}\nmkdir -p \"$data/cache\"\n[ -f \"$data/config.jsonc\" ] || printf '{}\\n' >\"$data/config.jsonc\"\nexec \"$dir/rga\" \"--rga-config-file=$data/config.jsonc\" \"--rga-cache-path=$data/cache\" \"$@\"\n" },
       "launch": { "kind": "exe", "path": "bin/rga", "args": ["--help"], "console": true },
       "homepage": "https://github.com/phiresky/ripgrep-all",
       "license": "AGPL-3.0",

@@ -880,7 +880,7 @@ export class Engine {
         return;
       }
       // Some releases wrap a tarball inside a zip (mpv's macOS build).
-      const [only, ...others] = fs.readdirSync(stage).filter((n) => !isAppleDouble(n));
+      const [only, ...others] = fs.readdirSync(stage).filter((n) => !isAppleDouble(n) && n !== '.DS_Store');
       if (only && !others.length && /\.(tar\.gz|tgz)$/i.test(only)) {
         const inner = `${dl}.inner`;
         fs.renameSync(path.join(stage, only), inner);
@@ -1314,7 +1314,7 @@ export function findByGlob(dir: string, pattern: string): string | null {
     } catch {
       return null;
     }
-    entries = entries.filter((e) => !isAppleDouble(e.name));
+    entries = entries.filter((e) => !isAppleDouble(e.name) && e.name !== '.DS_Store');
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const e of entries) {
       if ((bundle ? e.isDirectory() : e.isFile()) && re.test(rel ? `${rel}/${e.name}` : e.name)) return path.join(d, e.name);

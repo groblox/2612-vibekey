@@ -1,12 +1,12 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { launchApp } from '../src/core/launch.js';
 import { expandPlaceholders, validateManifest } from '../src/core/manifest.js';
-import type { Spawner } from '../src/core/proc.js';
-import { APPS, cleanupTmp, makeEngine, makeRoot } from './helpers/env.js';
+import { cmdQuote, type Spawner } from '../src/core/proc.js';
+import { APPS, cleanupTmp, makeEngine, makeRoot, tmpDir } from './helpers/env.js';
 import { MockGithub } from './helpers/mockgithub.js';
 import { makeTar } from './helpers/tar.js';
 import { makeZip } from './helpers/zip.js';
@@ -170,11 +170,57 @@ describe('launch', () => {
     await expect(launchApp(engine, 'maps', { spawner })).rejects.toThrow(/put \*\.zim files in Data\/maps\/ first\. Get maps first\./);
     expect(calls).toEqual([]);
     const data = path.join(engine.paths.data, 'maps');
-    for (const f of ['b.zim', 'a map.zim', 'notes.txt', '-x.zim']) fs.writeFileSync(path.join(data, f), '');
+    for (const f of ['b.zim', 'a map.zim', 'notes.txt', '-x.zim', '.DS_Store', '._a map.zim']) fs.writeFileSync(path.join(data, f), '');
     fs.mkdirSync(path.join(data, 'folder.zim'));
     await launchApp(engine, 'maps', { spawner });
     expect(calls[0]!.args).toEqual(['--port=1', 'a map.zim', 'b.zim']);
     expect(calls[0]!.cwd).toBe(data);
+  });
+
+  it('quotes Windows cmd.exe console and batch launches safely with spaces, &, parentheses, and %', async () => {
+    expect(cmdQuote('plain')).toBe('plain');
+    expect(cmdQuote('')).toBe('""');
+    expect(cmdQuote('hello world')).toBe('"hello world"');
+    expect(cmdQuote('a&b')).toBe('"a&b"');
+    expect(cmdQuote('100%TEMP%foo')).toBe('"100"^%"TEMP"^%"foo"');
+    expect(cmdQuote('%PATH%')).toBe('^%"PATH"^%');
+
+    const base = tmpDir();
+    const weirdRoot = path.join(base, 'USB A & B (1) %TEMP%');
+    fs.mkdirSync(path.join(weirdRoot, 'Catalog'), { recursive: true });
+    const m = download({
+      id: 'term',
+      launch: { kind: 'exe', path: 'tool.exe', args: ['hello world', 'a&b', '{data}/dir'], console: true },
+    });
+    fs.writeFileSync(path.join(weirdRoot, 'Catalog', 'test.json'), JSON.stringify({ name: 'test', entries: [m] }));
+    const engine = makeEngine(weirdRoot, mock, { platform: 'win32', arch: 'x64' });
+    await engine.install('term');
+    const { calls, spawner } = recorder();
+    await launchApp(engine, 'term', { spawner });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.args.slice(0, 3)).toEqual(['/d', '/s', '/k']);
+    const line = calls[0]!.args[3]!;
+    expect(line).toContain('title VibeKey: term & ');
+    expect(line).toContain('^%"TEMP"^%');
+    expect(line).not.toContain('start "VibeKey:');
+
+    // On real Windows, execute the generated quoting through real cmd.exe /d /s /c with node.exe.
+    if (process.platform === 'win32') {
+      const script = path.join(weirdRoot, 'echo-args.js');
+      fs.writeFileSync(script, 'console.log(JSON.stringify(process.argv.slice(2)));');
+      const exeCopy = path.join(weirdRoot, 'my node.exe');
+      fs.copyFileSync(process.execPath, exeCopy);
+      const passed = [script, 'hello world', 'a&b', '100%TEMP%foo', '%PATH%', ''];
+      const cmdLine = [exeCopy, ...passed].map(cmdQuote).join(' ');
+      const run = spawnSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"title VibeKey: term & ${cmdLine}"`], {
+        cwd: weirdRoot,
+        windowsVerbatimArguments: true,
+        encoding: 'utf8',
+        timeout: 15_000,
+      });
+      expect(run.status, run.stderr).toBe(0);
+      expect(JSON.parse(run.stdout.trim())).toEqual(passed.slice(1));
+    }
   });
 
   it('runs setup with the manifest env, and only opens the page of a server that is already up', async () => {
