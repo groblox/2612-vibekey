@@ -280,7 +280,7 @@
       "repo": "phiresky/ripgrep-all",
       "asset": { "pattern": "ripgrep_all-*-aarch64-apple-darwin.tar.gz" },
       "needs": ["ripgrep", "xpdf", "pandoc"],
-      "files": { "bin/rga": "#!/bin/sh\n# Keep ripgrep-all's config and cache inside VIBEKEY_DATA_DIR instead of ~/Library.\ndir=$(CDPATH= cd -- \"$(dirname -- \"$0\")/..\" && pwd)\ndata=${VIBEKEY_DATA_DIR:-\"$dir\"}\nmkdir -p \"$data/cache\"\n[ -f \"$data/config.jsonc\" ] || printf '{}\\n' >\"$data/config.jsonc\"\nexec \"$dir/rga\" --rga-config-file \"$data/config.jsonc\" --rga-cache-path \"$data/cache\" \"$@\"\n" },
+      "files": { "bin/rga": "#!/bin/sh\n# Keep ripgrep-all's config and cache out of ~/Library. On exFAT/FAT32 USB drives macOS cannot run SQLite WAL, so use a throwaway temp cache.\ndir=$(CDPATH= cd -- \"$(dirname -- \"$0\")/..\" && pwd)\ndata=${VIBEKEY_DATA_DIR:-\"$dir\"}\nmkdir -p \"$data/cache\"\n[ -f \"$data/config.jsonc\" ] || printf '{}\\n' >\"$data/config.jsonc\"\ndev=$(df -P \"$data\" 2>/dev/null | awk 'NR==2{print $1}')\ncase $(mount 2>/dev/null | awk -v d=\"$dev\" '$1==d{print}') in\n  *\"(msdos,\"*|*\"(exfat,\"*)\n    cache=$(mktemp -d \"${TMPDIR:-/tmp}/vibekey-rga.XXXXXX\") || exit 1\n    trap 'rm -rf \"$cache\"' EXIT\n    \"$dir/rga\" \"--rga-config-file=$data/config.jsonc\" \"--rga-cache-path=$cache\" \"$@\"\n    exit $?\n    ;;\nesac\nexec \"$dir/rga\" \"--rga-config-file=$data/config.jsonc\" \"--rga-cache-path=$data/cache\" \"$@\"\n" },
       "launch": { "kind": "exe", "path": "bin/rga", "args": ["--help"], "console": true },
       "homepage": "https://github.com/phiresky/ripgrep-all",
       "license": "AGPL-3.0",

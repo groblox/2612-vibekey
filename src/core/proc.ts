@@ -56,11 +56,22 @@ export async function git(args: string[], cwd?: string): Promise<string> {
   return r.stdout.trim();
 }
 
+/** Quote one argument for a single-layer Windows `cmd.exe /d /s /c` or `/k` command line. */
+export function cmdQuote(a: string): string {
+  if (a === '') return '""';
+  if (!/[\s&|<>^()%]/.test(a)) return a;
+  // In cmd.exe command-line mode, %VAR% is expanded even inside quotes while ^ is literal inside quotes.
+  // Splitting around % puts ^% outside quotes so % stays literal without exposing other metacharacters.
+  return a
+    .split('%')
+    .map((part) => (part ? `"${part}"` : ''))
+    .join('^%');
+}
+
 /** Command + args for spawning a bare command name (npm, uv, python...) without a shell-injection surface. */
 export function shellCommand(command: string, args: string[] = []): { file: string; args: string[]; verbatim: boolean } {
   if (process.platform === 'win32') {
-    // Manifest validation guarantees command is a bare name and args contain no `"`/`%`/newlines.
-    const quoted = [command, ...args].map((a) => (/[\s&|<>^()]/.test(a) || a === '' ? `"${a}"` : a)).join(' ');
+    const quoted = [command, ...args].map(cmdQuote).join(' ');
     return { file: process.env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c', `"${quoted}"`], verbatim: true };
   }
   return { file: command, args, verbatim: false };

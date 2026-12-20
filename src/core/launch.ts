@@ -6,7 +6,7 @@ import { findByGlob, isAppBundle, type Engine } from './engine.js';
 import { globToRegExp, hasGlob } from './glob.js';
 import { expandPlaceholders } from './manifest.js';
 import { isAppleDouble } from './paths.js';
-import { defaultSpawner, prependPath, shellCommand, type Spawner } from './proc.js';
+import { cmdQuote, defaultSpawner, prependPath, shellCommand, type Spawner } from './proc.js';
 
 export interface LaunchPlan {
   id: string;
@@ -113,19 +113,16 @@ function expandFiles(args: string[], dir: string): { args: string[]; missing?: s
   const out = args.flatMap((a) => {
     if (!hasGlob(a) || a.startsWith('-') || /[\\/]/.test(a)) return [a];
     const re = globToRegExp(a);
-    const hits = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => re.test(n) && !n.startsWith('-') && !isAppleDouble(n) && fs.statSync(path.join(dir, n)).isFile()).sort() : [];
+    const hits = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => re.test(n) && !n.startsWith('-') && !isAppleDouble(n) && n !== '.DS_Store' && fs.statSync(path.join(dir, n)).isFile()).sort() : [];
     if (!hits.length) missing ??= a;
     return hits.length ? hits : [a];
   });
   return { args: out, ...(missing ? { missing } : {}) };
 }
 
-const cmdQuote = (a: string): string => (/[\s&|<>^()]/.test(a) || a === '' ? `"${a}"` : a);
-
 /** Windows: a new terminal window that stays open after the command finishes. */
 function openInCmd(spawner: Spawner, id: string, cwd: string, commandLine: string, env: NodeJS.ProcessEnv): void {
-  const line = `start "VibeKey: ${id}" /D "${cwd}" cmd.exe /d /k "${commandLine}"`;
-  spawner(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', line], { cwd, env, verbatim: true });
+  spawner(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/k', `"title VibeKey: ${id} & ${commandLine}"`], { cwd, env, verbatim: true });
 }
 
 async function reachable(url: string, fetchImpl: typeof fetch): Promise<boolean> {
@@ -184,12 +181,12 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
       } else if (engine.platform === 'darwin' && launch.console) {
         openInTerminal(spawner, cwd, [exe, ...args], env, info.method === 'installer', binDir, engine.arch === 'arm64' && isIntelOnly(exe));
       } else if (engine.platform === 'win32' && /\.(bat|cmd)$/i.test(exe)) {
-        // Batch files need a shell; `start` gives them their own window.
-        const cmdline = `start "VibeKey: ${id}" /D "${cwd}" "${exe}" ${args.map(cmdQuote).join(' ')}`.trimEnd();
-        spawner(process.env.ComSpec ?? 'cmd.exe', ['/d', '/c', cmdline], { cwd, env, verbatim: true });
+        // Batch files need a shell; spawner's detached console gives them their own window.
+        const cmdline = [exe, ...args].map(cmdQuote).join(' ');
+        spawner(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"title VibeKey: ${id} & ${cmdline}"`], { cwd, env, verbatim: true });
       } else if (engine.platform === 'win32' && launch.console) {
         // Open a terminal with the app's folder on PATH so the tool is usable straight away.
-        openInCmd(spawner, id, cwd, `"${exe}" ${args.map(cmdQuote).join(' ')}`, prependPath(env, binDir));
+        openInCmd(spawner, id, cwd, [exe, ...args].map(cmdQuote).join(' '), prependPath(env, binDir));
       } else {
         spawner(exe, args, { cwd, env: prependPath(env, binDir) });
       }

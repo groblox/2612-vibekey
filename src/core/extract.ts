@@ -56,8 +56,8 @@ function planEntries<S>(entries: RawEntry<S>[], opts: ExtractOptions): { items: 
   const seen = new Set<string>();
   for (const entry of entries) {
     const unified = entry.name.replace(/\\/g, '/');
-    // macOS resource-fork clutter, and the "./" root entry some tar tools write.
-    if (unified.startsWith('__MACOSX/') || /(^|\/)\._[^/]*$/.test(unified) || /^(\.\/?)+$/.test(unified)) continue;
+    // macOS Finder / resource-fork clutter, and the "./" root entry some tar tools write.
+    if (unified.startsWith('__MACOSX/') || /(^|\/)(\._[^/]*|\.DS_Store)$/.test(unified) || /^(\.\/?)+$/.test(unified)) continue;
     const safe = assertRelativeSafe(entry.name, `archive entry "${entry.name}"`);
     if (entry.link !== undefined && !opts.allowSymlinks) throw new ArchiveError(`archive entry "${entry.name}" is a symbolic link`);
     total += entry.size;
@@ -449,7 +449,7 @@ export async function extractDmg(dmgFile: string, destDir: string): Promise<void
   try {
     await hdiutil(['attach', '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', mount, dmgFile]);
     attached = true;
-    const apps = fs.readdirSync(mount, { withFileTypes: true }).filter((e) => e.isDirectory() && /\.app$/i.test(e.name));
+    const apps = fs.readdirSync(mount, { withFileTypes: true }).filter((e) => e.isDirectory() && !isAppleDouble(e.name) && /\.app$/i.test(e.name));
     if (!apps.length) throw new ArchiveError('disk image contains no application');
     for (const a of apps) fs.cpSync(path.join(mount, a.name), path.join(destDir, a.name), { recursive: true, verbatimSymlinks: true });
     assertLinksInside(destDir);
