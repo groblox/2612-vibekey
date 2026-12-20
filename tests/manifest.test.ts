@@ -139,6 +139,7 @@ describe('shipped catalogs', () => {
       expect(mac.launch).toMatchObject({ kind: 'exe', path: 'bin/rga', console: true });
       const wrapper = mac.files?.['bin/rga'];
       expect(wrapper).toContain('#!/bin/sh');
+      expect(wrapper).toContain('--rga-no-cache');
       expect(wrapper).toContain('--rga-config-file=');
       expect(wrapper).toContain('--rga-cache-path=');
       expect(wrapper).toContain('VIBEKEY_DATA_DIR');
