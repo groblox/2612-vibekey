@@ -257,7 +257,6 @@ describe('files a Mac leaves beside the real ones on a USB drive', () => {
       encoding: 'utf8',
     }).trim().split('\n');
     expect(out1).toEqual([
-      '--rga-no-cache',
       `--rga-config-file=${path.join(dataDir, 'config.jsonc')}`,
       `--rga-cache-path=${path.join(dataDir, 'cache')}`,
       'solar panel',
@@ -276,7 +275,6 @@ describe('files a Mac leaves beside the real ones on a USB drive', () => {
       encoding: 'utf8',
     }).trim().split('\n');
     expect(out2).toEqual([
-      '--rga-no-cache',
       `--rga-config-file=${path.join(movedData, 'config.jsonc')}`,
       `--rga-cache-path=${path.join(movedData, 'cache')}`,
       '--help',
