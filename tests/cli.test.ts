@@ -162,6 +162,42 @@ describe('vibekey CLI', () => {
     expect(fs.readdirSync(path.join(r, APPS, 'stray'))).toEqual([]);
   });
 
+  it('repair --all puts broken apps back, clean frees their previous versions', async () => {
+    const r = root();
+    await cli(r, 'install', 'tool');
+    publish('v2');
+    await cli(r, 'update', 'tool');
+    expect((await cli(r, 'repair', '--all')).out).toBe('Nothing needs repair.');
+    fs.rmSync(path.join(r, APPS, 'tool', 'tool.exe'));
+    expect((await cli(r, 'health')).out).toContain('vibekey repair --all');
+    expect(await cli(r, 'repair', '--all')).toMatchObject({ code: 0, out: 'Repaired Tool (v2)' });
+    const health = await cli(r, 'health');
+    expect(health.code).toBe(0);
+    expect(health.out).toMatch(/Drive:\s+[\d.]+ [KMGT]B free of /);
+    expect((await cli(r, 'repair')).err).toMatch(/Usage/);
+    expect((await cli(r, 'repair', 'nope')).code).toBe(1);
+
+    expect((await cli(r, 'clean')).out).toMatch(/^Freed [\d.]+ K?B: the previous version of tool$/);
+    expect(JSON.parse((await cli(r, 'clean', '--json')).out)).toEqual({ freed: 0, removed: [], kept: [] });
+    expect((await cli(r, 'rollback', 'tool')).code).toBe(1);
+  });
+
+  it('elsewhere lists and installs what the drive has for its other systems', async () => {
+    const r = root();
+    expect((await cli(r, 'elsewhere')).out).toBe('This drive holds no apps for another system.');
+    await cli(r, 'install', 'tool');
+    // As if it had been installed on the other kind of computer.
+    const [other, system] = APPS === 'Apps' ? ['Apps-mac', 'Macs with an Apple processor'] : ['Apps', 'Windows'];
+    fs.rmSync(path.join(r, other), { recursive: true, force: true });
+    fs.renameSync(path.join(r, APPS), path.join(r, other));
+    const listed = await cli(r, 'elsewhere');
+    expect(listed.out).toContain(`Installed for ${system}, but not here:`);
+    expect(listed.out).toMatch(/tool\s+Tool/);
+    expect(JSON.parse((await cli(r, 'elsewhere', '--json')).out)).toEqual({ systems: [system], missing: [{ id: 'tool', name: 'Tool' }], unavailable: [] });
+    expect((await cli(r, 'elsewhere', '--install')).out).toContain('Installed Tool v1');
+    expect((await cli(r, 'elsewhere')).out).toContain('is installed here too');
+  });
+
   it('pin/unpin, catalog toggles, health, export/import', async () => {
     const r = root();
     expect((await cli(r, 'pin', 'tool')).out).toContain('Pinned tool');

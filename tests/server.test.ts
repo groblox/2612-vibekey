@@ -180,6 +180,38 @@ describe('API', () => {
     expect((await res.json()).format).toBe('vibekey-profile');
   });
 
+  it('repair runs as a job; the full report has the drive and what takes up the space', async () => {
+    await waitJob((await (await post('/api/install/tool')).json()).id);
+    fs.writeFileSync(path.join(root, APPS, 'tool', 'tool.exe'), '');
+    expect((await get('/api/health')).apps[0]).toMatchObject({ id: 'tool', ok: false, repairable: true });
+    const done = await waitJob((await (await post('/api/repair/tool')).json()).id);
+    expect(done).toMatchObject({ kind: 'repair', status: 'done', results: [{ action: 'repair', version: 'v1' }] });
+    const h = await get('/api/health?fresh');
+    expect(h).toMatchObject({ healthy: true, drive: { free: expect.any(Number) }, space: [{ id: 'tool', name: 'Tool' }] });
+    expect((await waitJob((await (await post('/api/repair/ghost')).json()).id)).error).toMatch(/Unknown package/);
+  });
+
+  it('clean deletes rollback copies', async () => {
+    await waitJob((await (await post('/api/install/tool')).json()).id);
+    publish('v2');
+    await waitJob((await (await post('/api/update/tool')).json()).id);
+    expect(await (await post('/api/clean')).json()).toMatchObject({ removed: ['tool'], kept: [] });
+    expect((await get('/api/state')).apps[0].hasRollback).toBe(false);
+  });
+
+  it('import takes a whole profile and says what is still to install', async () => {
+    const profile = { format: 'vibekey-profile', version: 1, installed: [{ id: 'tool' }, { id: 'gone', name: 'Gone' }], config: { pinned: ['tool'] }, padding: 'x'.repeat(300_000) };
+    expect(await (await post('/api/import', profile)).json()).toMatchObject({ missing: [{ id: 'tool', name: 'Tool' }], unavailable: ['Gone'], manifestsAdded: [] });
+    expect((await get('/api/state')).apps[0]).toMatchObject({ pinned: true, installed: null });
+    const bad = await post('/api/import', { hello: 1 });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toMatch(/Not a VibeKey profile/);
+  });
+
+  it('repair, clean and import need the X-VibeKey header like every other change', async () => {
+    for (const p of ['/api/repair/tool', '/api/clean', '/api/import']) expect((await post(p, {}, { 'content-type': 'application/json' })).status, p).toBe(403);
+  });
+
   it('unknown routes and jobs 404', async () => {
     expect((await fetch(`${srv.url}/api/nope`)).status).toBe(404);
     expect((await fetch(`${srv.url}/api/jobs/zzz`)).status).toBe(404);

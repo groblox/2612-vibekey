@@ -162,7 +162,7 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
   switch (launch.kind) {
     case 'exe': {
       const exe = findByGlob(appRoot, launch.path);
-      if (!exe) throw new Error(`Launch target "${launch.path}" not found in ${appRoot}. Reinstall, or fix launch.path in the manifest.`);
+      if (!exe) throw new Error(`Launch target "${launch.path}" not found in ${appRoot}. Repair the app, or fix launch.path in its manifest.`);
       const filled = (launch.args ?? []).map((a) => expandPlaceholders(a, engine.placeholders(id, appRoot)));
       // Where the program's own folder is, and where it is started from: not always the same.
       const binDir = info.method === 'installer' ? appRoot : path.dirname(exe);

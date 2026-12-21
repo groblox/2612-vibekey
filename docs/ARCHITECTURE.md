@@ -16,7 +16,7 @@ The server and the CLI are thin front ends over one `Engine`. All state is files
 | File | Responsibility |
 |---|---|
 | `standalone.ts` | Start of the packaged program (below) |
-| `core/engine.ts` | Catalog view, install, update, rollback, remove, health, profile export/import |
+| `core/engine.ts` | Catalog view, install, update, repair, rollback, remove, health, disk use, other systems on the drive, profile export/import |
 | `core/manifest.ts` | Manifest types, validation, per-platform merge, `{placeholder}` expansion |
 | `core/catalog.ts` | Loads `Catalog/*.json` and `Catalog/user/*.json` |
 | `core/launch.ts` | Starts programs, terminals, browser pages |
@@ -30,6 +30,7 @@ The server and the CLI are thin front ends over one `Engine`. All state is files
 | `core/viewapp.ts` | Shared by `voice.ts` and `picture.ts`: is the package behind a page complete, and where its files go |
 | `core/convert.ts` | Files into other formats: which tool does what, and running it |
 | `core/paths.ts` | Root detection, folder layout, path safety |
+| `core/drive.ts` | Free space, the drive's format and what that cannot do |
 | `core/gitguard.ts` | Keeps local edits safe on git update and rollback |
 | `core/inspect.ts` | "Add from GitHub": guesses a manifest from a repository |
 | `core/staticserve.ts` | Static file serving and the per-app localhost servers |
@@ -73,6 +74,8 @@ An installed app keeps a copy of its manifest in `.vibekey.json`, so it can stil
 4. Write `.vibekey.json`.
 5. **Swap**: the current folder moves to `Apps/.rollback/<id>/`, the new one takes its place. A failure restores the old one. Renames are retried, because Windows scanners briefly hold files.
 
+Once the server has said how large a download is, and before anything is written, it is refused when the drive has less than twice that free. The estimate is low for files that pack well; a drive that fills up anyway is reported in plain words and leaves the installed version as it was.
+
 Downloads have no overall time limit; they stop after 60 seconds without data. Operations on one app are serialized within a process. `config.json` is re-read before each change, because the UI and the command line may both be open. Staging folders older than an hour are removed at start-up.
 
 | Type | Version | "Update available" when |
@@ -91,6 +94,21 @@ Unpacking depends on the file name: `.zip`, `.tar`, `.tar.gz`; `.tar.bz2` (turne
 **Models** (`models.ts`) are put in `Data/<id>/models/` before the program is swapped in, so "installed" means it works offline. They are verified, copied from another app's folder, or downloaded. Looking is read-only, limited to known folders, six levels and 20,000 entries each. Health compares sizes; an install compares hashes and repairs.
 
 **Rollback** swaps the current and `.rollback` folders, so running it again goes forward. `persist` paths are exchanged between the two: the newest stay in use and the older copy stays in `.rollback`. For git installs it moves to the previous commit instead.
+
+**Repair** runs the same pipeline for an app that is already installed. Installing or updating an app that health calls repairable does the same.
+
+- Same version: the damaged copy is thrown away and an older one in `.rollback` stays. Files the fresh copy does not have are carried over, because many programs keep settings beside themselves without a `persist` path. Files that came with the program are always the fresh ones.
+- A newer version came out: it is an ordinary update, and the damaged copy goes to `.rollback`.
+- `.vibekey.json` cannot be read, so the version is unknown: as for the same version, but programs and libraries are not carried over. A folder with a `.git` in it goes to `.rollback` whole.
+- Git installs: missing tracked files are checked out and `setup` runs again. Files that are there are not touched.
+
+**Clean** deletes `.rollback` copies, except one that is all there is of an app or holds newer `persist` files than the version in use.
+
+**Other systems.** `elsewhere()` reads the `.vibekey.json` files in the other apps folders and lists what is not installed here and has a build for this system. Packages that are only there because another one needs them are left out.
+
+**Profiles.** Import checks every part of the file, adds the manifests in it, and never replaces a user manifest that differs. It installs nothing unless the command line says `--install`.
+
+**Health** writes nothing and stays off the network. Finding the drive's format starts PowerShell or `mount`, so it is only done for the Portable folder dialog (`?fresh`) and the `health` command.
 
 **Needs.** What an app runs on is an installed package of its own, shared by all apps that name it. `appEnv` puts its program's folder first on `PATH` and applies its `env`, for setup as well as launch, so nothing on the computer is used or changed. `needs` is read from the catalog rather than from the copy made at install: apps installed before an entry gained it only show **Add …** on their page. Remove refuses while another installed app names the package.
 
@@ -178,12 +196,14 @@ Served by `server.ts`. Every `POST` needs the header `X-VibeKey: 1`.
 | GET | `/api/ping` | Identify the server and its root |
 | GET | `/api/window` | Held open by each launcher window; the packaged program ends when none is left |
 | POST | `/api/quit` | Packaged program only. Refused while a job runs, unless `{force: true}` |
-| GET | `/api/state` | Apps, categories, catalogs, last check |
-| GET | `/api/health` | Health report |
+| GET | `/api/state` | Apps, categories, catalogs, last check, apps for the drive's other systems |
+| GET | `/api/health` | Health report, with disk use. `?fresh` counts again and adds the drive's format |
 | GET | `/api/export` | Profile download |
 | GET | `/api/jobs/<id>` | Progress of a job |
-| POST | `/api/install/<id>`, `/api/update/<id>`, `/api/update-all` | Start a job |
+| POST | `/api/install/<id>`, `/api/update/<id>`, `/api/repair/<id>`, `/api/update-all` | Start a job |
 | POST | `/api/rollback/<id>`, `/api/remove/<id>` | `remove` accepts `{purgeData}` |
+| POST | `/api/clean` | Delete rollback copies. Answers `{freed, removed, kept}` |
+| POST | `/api/import` | The body is a profile, up to 4 MB. Answers what is missing here and what has no build for this system |
 | POST | `/api/launch/<id>`, `/api/open-folder/<id>` | |
 | POST | `/api/check-updates` | `{catalog}` |
 | POST | `/api/pin/<id>` | `{pinned}` |
@@ -247,4 +267,4 @@ The open list, category or app is in the address (`#/installed`, `#/discover/Net
 | `scripts/smoke-convert.mjs` | Real conversions with those installs, every format offered |
 | `scripts/smoke-package.mjs` | The finished download, used in an empty folder: start, install, start again, quit |
 
-CI (`.github/workflows/ci.yml`): nothing runs on a push or a pull request. By hand (`gh workflow run ci.yml -f what=… -f os=… -f apps=…`) it runs `tests` or `installs` on one system, or builds and tries both `downloads`. A `v*` tag tests on Windows and macOS, builds and tries both programs and puts them in a GitHub release.
+CI (`.github/workflows/ci.yml`): a pull request runs the tests on Windows and macOS; a push to a branch runs nothing. By hand (`gh workflow run ci.yml -f what=… -f os=… -f apps=…`) it runs `tests` or `installs` on one system, or builds and tries both `downloads`. A `v*` tag tests on Windows and macOS, builds and tries both programs and puts them in a GitHub release.

@@ -93,7 +93,9 @@ export function detectRoot(opts: { root?: string; env?: NodeJS.ProcessEnv } = {}
  * Installed programs are OS- and CPU-specific, so one drive keeps a folder per Mac flavour next to
  * the Windows one. `Data/`, `Catalog/` and `config.json` are shared.
  */
-export function appsDirName(platform: string = process.platform, arch: string = process.arch): string {
+export const APPS_DIRS = { Apps: 'Windows', 'Apps-mac': 'Macs with an Apple processor', 'Apps-mac-intel': 'Macs with an Intel processor' } as const;
+
+export function appsDirName(platform: string = process.platform, arch: string = process.arch): keyof typeof APPS_DIRS {
   if (platform !== 'darwin') return 'Apps';
   return arch === 'arm64' ? 'Apps-mac' : 'Apps-mac-intel';
 }
@@ -189,6 +191,18 @@ export async function dirSize(dir: string, seen = new Set<string>()): Promise<nu
   }
   for (const e of entries) if (e.isDirectory()) total += await dirSize(path.join(dir, e.name), seen);
   return total;
+}
+
+/** Bytes under each folder of `dir`, by name; files lying directly in it are together under the empty name. */
+export async function childSizes(dir: string): Promise<Map<string, number>> {
+  const seen = new Set<string>();
+  const sizes = new Map<string, number>();
+  const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const e of entries) {
+    if (e.isDirectory()) sizes.set(e.name, await dirSize(path.join(dir, e.name), seen));
+    else if (e.isFile()) sizes.set('', (sizes.get('') ?? 0) + ((await fs.promises.stat(path.join(dir, e.name)).catch(() => null))?.size ?? 0));
+  }
+  return sizes;
 }
 
 /**
