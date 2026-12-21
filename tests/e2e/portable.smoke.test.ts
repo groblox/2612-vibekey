@@ -157,6 +157,7 @@ describe('a drive that is used with Windows and a Mac', () => {
     const { page, problems, asked } = await open(390);
     const choose = async (name: string, text: string) => page.locator('#profile-input').setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(text) });
     await page.locator('#btn-health').click();
+    await pw(page.locator('#dlg-health')).toBeVisible(); // Import is inside it, and it opens once the folder is checked
     await choose('holiday.json', 'not json');
     await pw(page.locator('#dlg-health').getByRole('alert')).toHaveText('holiday.json is not a VibeKey profile.');
 
