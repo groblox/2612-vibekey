@@ -40,7 +40,7 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | Maps page; phone apps recognised in Add from GitHub | #28 |
 | Maps of US states | closes #30 |
 | USB drives on a Mac: `._` files, disk images, uv; CI runs the tests on pull requests | #40, #42 |
-| Repair, disk use and free space, apps for the drive's other system, profile import | refs #39 |
+| Repair, disk use and free space, apps for the drive's other system, profile import; another program on an app's port is no longer taken for the app | refs #39 |
 
 ## Decisions, and why
 
@@ -133,6 +133,7 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 - A map above 4 GB, and the warning for FAT32 drives.
 - The #39 fixes on a real USB drive on a Mac. CI installed calibre, Meshtastic Web, MeshCore CLI and ripgrep-all on disk images formatted like one, but macOS made no `._` files there, so only the unit tests cover those. #39 stays open until someone tries it.
 - Repair and "Also on this drive" on a real drive moved between Windows and a Mac.
+- The busy-port check with a real catalog app. The tests ask Windows and macOS about a server of their own.
 - Anything on a Mac by a person. CI checks installation, not use.
 - Recovering files or repairing a partition.
 - Printing on paper through VibeKey's copy of the printer tool.
@@ -149,7 +150,7 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 Roughly in order of how much they would hurt.
 
 1. **The programs are not signed**, so Windows and macOS warn on first start. Removing that needs a paid Apple Developer account and a Windows code-signing certificate.
-2. **A busy port is mistaken for the app** (`launch.ts`): if anything answers on `openUrl`, that page is opened.
+2. **A server VibeKey cannot connect to the app is called another program** (`portowner.ts`): one started by hand from outside the app's folder, or one that hands its port to a service elsewhere, such as Docker. The launch stops and gives the address to open.
 3. **Pinned downloads age silently.** Nothing reports a newer Kiwix, TestDisk, Xpdf, LibreOffice, sherpa-onnx or Picture ID's llama.cpp, or a newer Node.js for the product (`scripts/package.mjs`).
 4. The macOS TestDisk and PhotoRec builds are Intel only and will stop working if Rosetta goes away.
 5. `package.json` says MIT but there is no `LICENSE` file, and the repository is now public.

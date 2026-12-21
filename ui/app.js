@@ -336,11 +336,12 @@ function renderWanted() {
   const show = state.view === 'installed' && state.category === 'all' && !state.query.trim() && (missing.length > 0 || (state.profile && from.unavailable.length > 0));
   $('#wanted').hidden = !show;
   if (!show) return $('#wanted').replaceChildren();
-  const names = missing.flatMap((a, i) => [i ? ', ' : '', el('button', { type: 'button', class: 'link', onclick: () => go({ app: a.id }) }, a.manifest.name)]);
+  // Links, not buttons: a long name has to break across lines like the sentence around it.
+  const names = missing.flatMap((a, i) => [i ? ', ' : '', el('a', { class: 'link', href: address({ app: a.id }) }, a.manifest.name)]);
   const none = from.unavailable.length ? `${missing.length ? 'No' : 'Your profile also lists apps with no'} version for this system: ${from.unavailable.join(', ')}.` : null;
   $('#wanted').replaceChildren(
     ...[
-      el('h2', { id: 'wanted-title', text: state.profile ? 'From your profile' : 'Also on this drive' }),
+      el('h2', { id: 'wanted-title', tabindex: '-1', text: state.profile ? 'From your profile' : 'Also on this drive' }),
       missing.length > 0 && el('p', {}, state.profile ? 'Not installed here yet: ' : `Installed for ${elsewhere.systems.join(' and ')}, but not for this system: `, names, '.'),
       none && el('p', { class: 'dim', text: none }),
       missing.length > 0 && el('button', { type: 'button', class: 'btn', id: 'wanted-install', disabled: !!state.batch, onclick: () => installWanted(missing) }, icon('download'), state.batch === 'install' ? 'Installing…' : missing.length === 1 ? `Install ${missing[0].manifest.name}` : `Install all ${missing.length}`),
@@ -664,7 +665,12 @@ function render() {
   renderStatus();
   renderLog();
   drawHero(emoji);
-  if (same && !f.isConnected) $(same)?.focus({ preventScroll: true });
+  if (same && !f.isConnected) {
+    // While its job runs a button is disabled, and afterwards it may be gone (Repair, Install): focus stays with the app.
+    const next = $(same);
+    const fallback = (inCard && $(`.card[data-id="${CSS.escape(inCard)}"] .card-open`)) || $('#headline');
+    (next && !next.disabled ? next : fallback).focus({ preventScroll: true });
+  }
 }
 
 function renderStatus() {
@@ -940,7 +946,17 @@ async function loadHealthBadge(fresh = false) {
   }
 }
 
-async function openHealth() {
+function healthProblem(message) {
+  if (!$('#dlg-health').open) return toast(message, true);
+  // A message outside an open dialog is covered by it, and hidden from screen readers.
+  $('#health-error').hidden = false;
+  $('#health-error').textContent = message;
+  $('#health-error').scrollIntoView({ block: 'nearest' });
+}
+
+/** `cleaned` says what deleting the rollback copies did. */
+async function openHealth(cleaned) {
+  $('#health-error').hidden = true;
   const h = await loadHealthBadge(true);
   if (!h) return toast('The portable folder could not be checked', true);
   state.data = await api('state'); // the check also re-reads the catalogs
@@ -951,8 +967,11 @@ async function openHealth() {
     const app = a.repairable && byId(a.id);
     if (!app) return [];
     const start = () => {
+      const here = state.app === a.id;
       $('#dlg-health').close();
       go({ app: a.id }); // where its progress is shown
+      // Closing put focus back on the status button; arriving on another page moves it, staying does not.
+      if (here) $('#headline').focus({ preventScroll: true });
       void startJob(app, 'repair');
     };
     return [el('button', { type: 'button', class: 'btn small', 'data-repair': a.id, 'aria-label': `Repair ${a.name}`, disabled: state.jobs.has(a.id), onclick: start }, icon('repair'), 'Repair')];
@@ -980,6 +999,7 @@ async function openHealth() {
     h.drive?.advice && el('p', { class: 'dim', id: 'drive-advice', text: h.drive.advice }),
     largest.length > 0 && el('h3', { text: 'What takes the most space' }),
     largest.length > 0 && el('ul', { class: 'space', id: 'health-space' }, largest),
+    cleaned && el('p', { id: 'health-cleaned', tabindex: '-1', text: cleaned }),
     h.bytes.rollback > 0 && el('button', { type: 'button', class: 'btn small', id: 'health-clean', onclick: cleanUp }, icon('bin'), `Delete rollback copies, ${fmtBytes(h.bytes.rollback)}`),
     el('h3', { text: 'Checks' }),
     el('ul', { class: 'checks', id: 'health-checks' }, h.checks.map((c) => line(c.ok, c.label, c.detail))),
@@ -993,23 +1013,25 @@ async function openHealth() {
     state.data?.standalone && el('p', { class: 'dim licenses' }, 'VibeKey includes Node.js and other open-source software. ', el('a', { class: 'link', href: 'licenses.txt', target: '_blank' }, 'Licenses')),
   ].filter(Boolean));
   if (!$('#dlg-health').open) $('#dlg-health').showModal();
+  if (cleaned) $('#health-cleaned').focus();
 }
 
 async function cleanUp() {
   if (!confirm('Delete the previous versions of your apps? You can roll an app back again after its next update. Your data is kept.')) return;
   try {
     const { freed, removed, kept } = await api('clean', { method: 'POST', body: {} });
-    const text = `${removed.length ? `Freed ${fmtBytes(freed)}` : 'Nothing was deleted'}${kept.length ? `. Kept ${kept.map((k) => `${k.id}: ${k.reason}`).join('; ')}` : ''}`;
-    toast(text);
+    const name = (id) => byId(id)?.manifest.name ?? id;
+    const text = `${removed.length ? `Freed ${fmtBytes(freed)}` : 'Nothing was deleted'}${kept.length ? `. Kept ${kept.map((k) => `${name(k.id)}: ${k.reason}`).join('; ')}` : ''}`;
     note('Portable folder', text);
     await refresh();
-    await openHealth();
+    await openHealth(text);
   } catch (e) {
-    toast(e.message, true);
+    healthProblem(e.message);
   }
 }
 
 async function importProfile(file) {
+  $('#health-error').hidden = true;
   try {
     let profile;
     try {
@@ -1021,20 +1043,29 @@ async function importProfile(file) {
     if (own.length && !confirm(`This profile adds ${count(own.length, 'app')} of its own to your catalog: ${own.join(', ')}.\n\nInstalling such an app can run commands on this computer. Import only a profile you trust.`)) return;
     const r = await api('import', { method: 'POST', body: profile });
     state.profile = { missing: r.missing, unavailable: r.unavailable };
+    clearSearch();
+    await refresh(); // names the apps the profile brought along
     const text = [
       'Profile imported',
       r.missing.length ? `${count(r.missing.length, 'app')} to install` : 'its apps are already here',
-      r.manifestsKept.length && `kept your own version of ${r.manifestsKept.join(', ')}`,
+      r.manifestsKept.length && `kept your own version of ${r.manifestsKept.map((id) => byId(id)?.manifest.name ?? id).join(', ')}`,
       r.rejected.length && `${count(r.rejected.length, 'entry', 'entries')} could not be read`,
     ].filter(Boolean).join('. ');
     $('#dlg-health').close();
     toast(text);
     note('Portable folder', text);
-    clearSearch();
-    await refresh();
-    go({ view: 'installed' });
+    // Closing put focus back on the status button. What the import did is in the list, so go on to there.
+    const arrive = () => ($('#wanted').hidden ? $('#headline') : $('#wanted-title')).focus();
+    const installed = address({ view: 'installed' });
+    if (location.hash === installed) {
+      readAddress();
+      arrive();
+    } else {
+      window.addEventListener('hashchange', arrive, { once: true }); // after readAddress, which was there first
+      location.hash = installed;
+    }
   } catch (e) {
-    toast(e.message, true);
+    healthProblem(e.message);
   }
 }
 
@@ -1106,7 +1137,7 @@ document.addEventListener('drop', (e) => {
   PAGES[state.page].drop(files);
 });
 $('#btn-kit').addEventListener('click', () => go({ view: 'kit' }));
-$('#btn-health').addEventListener('click', openHealth);
+$('#btn-health').addEventListener('click', () => openHealth());
 $('#health-import').addEventListener('click', () => $('#profile-input').click());
 $('#profile-input').addEventListener('change', (e) => {
   const [file] = e.target.files;

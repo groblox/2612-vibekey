@@ -210,7 +210,7 @@ describe('installing a github-installer package', () => {
     const { engine } = setup();
     await engine.install('studio');
     const started: string[] = [];
-    const plan = await launchApp(engine, 'studio', { spawner: (file, args) => (started.push([file, ...args].join(' ')), undefined), fetchImpl: async () => new Response('ok') });
+    const plan = await launchApp(engine, 'studio', { spawner: (file, args) => (started.push([file, ...args].join(' ')), undefined), fetchImpl: async () => new Response('ok'), listPort: async () => null });
     expect(plan.description).toBe('open http://127.0.0.1:8898');
     expect(started).toHaveLength(1);
     expect(started[0]).not.toContain('python');

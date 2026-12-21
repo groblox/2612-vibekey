@@ -801,7 +801,12 @@ export class Engine {
     }
   }
 
-  /** Stop a download the drive has no room for before it starts: the file and what comes out of it are there side by side. */
+  /**
+   * Stop a download the drive has no room for before it starts: the file and what comes out of it are there side by side.
+   * Twice the download is a floor, not an estimate: exact for a bare program, low for a compressed archive (often three or
+   * four times in all). Such an install stops part way with the "drive is full" message and changes nothing. A higher
+   * figure would turn away installs that fit.
+   */
   private roomFor(name: string): (size?: number) => Promise<void> {
     return async (size) => {
       const space = size ? await driveSpace(this.paths.root) : null;

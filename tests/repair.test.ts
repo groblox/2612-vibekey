@@ -2,9 +2,11 @@
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APPS, cleanupTmp, makeEngine, makeRoot, releaseManifest, tmpDir } from './helpers/env.js';
 import { MockGithub } from './helpers/mockgithub.js';
+import { makeTar } from './helpers/tar.js';
 import { makeZip } from './helpers/zip.js';
 
 const mock = new MockGithub();
@@ -194,6 +196,88 @@ describe('repair', () => {
       child.kill();
       await closed;
     }
+  });
+});
+
+describe('repair of the other kinds of install', () => {
+  it('copies a local app again from its folder, and keeps what was added to the copy', async () => {
+    const entry = { id: 'notes', name: 'Notes', description: 'd', category: 'AI & Dev', type: 'local-app', mode: 'copy', source: { path: 'my-notes' }, launch: { kind: 'static', path: 'index.html' } };
+    const root = makeRoot([entry]);
+    fs.mkdirSync(path.join(root, 'my-notes', 'css'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'my-notes', 'index.html'), 'page');
+    fs.writeFileSync(path.join(root, 'my-notes', 'css', 'a.css'), 'style');
+    const engine = makeEngine(root, mock);
+    await engine.install('notes');
+    const app = engine.appDir('notes');
+    fs.rmSync(path.join(app, 'index.html'));
+    fs.rmSync(path.join(app, 'css'), { recursive: true });
+    fs.writeFileSync(path.join(app, 'saved.json'), 'mine');
+    expect(await healthOf(engine, 'notes')).toMatchObject({ ok: false, repairable: true });
+
+    expect(await engine.repair('notes')).toMatchObject({ action: 'repair', version: 'local-copy' });
+    expect(read(app, 'index.html')).toBe('page');
+    expect(read(app, 'css', 'a.css')).toBe('style');
+    expect(read(app, 'saved.json')).toBe('mine');
+    expect(await healthOf(engine, 'notes')).toMatchObject({ ok: true });
+    expect(engine.hasRollback('notes')).toBe(false);
+    expect(read(root, 'my-notes', 'index.html')).toBe('page'); // the source is only read
+  });
+
+  it('downloads a repository that was installed from an archive again, and runs its setup', async () => {
+    const zip = (text: string) => makeZip([{ name: 'w/' }, { name: 'w/index.html', data: text }, { name: 'w/setup.js', data: "require('fs').writeFileSync('built.txt', 'built')" }]);
+    mock.add({ full_name: 'me/site', releases: [{ tag: 'v1', assets: [] }], zipballs: { v1: zip('page') } });
+    const entry = { id: 'site', name: 'Site', description: 'd', category: 'AI & Dev', type: 'github-repo', repo: 'me/site', method: 'zipball', setup: [{ command: 'node', args: ['setup.js'] }], launch: { kind: 'static', path: 'index.html' } };
+    const engine = makeEngine(makeRoot([entry]), mock);
+    await engine.install('site');
+    const app = engine.appDir('site');
+    expect(engine.getInstalled('site')?.method).toBe('zipball');
+    fs.rmSync(path.join(app, 'index.html'));
+    fs.rmSync(path.join(app, 'built.txt'));
+    fs.writeFileSync(path.join(app, 'mine.txt'), 'mine');
+
+    expect(await engine.repair('site')).toMatchObject({ action: 'repair', version: 'v1', message: 'Repaired Site (v1)' });
+    expect(read(app, 'index.html')).toBe('page');
+    expect(read(app, 'built.txt')).toBe('built');
+    expect(read(app, 'mine.txt')).toBe('mine');
+    expect(mock.count(/zipball/)).toBe(2);
+  });
+
+  it('puts a fresh Mac application bundle in place without carrying anything into it', async () => {
+    const bundle = makeTar([
+      { name: 'Tool.app/Contents/MacOS/Tool', data: 'program', mode: 0o755 },
+      { name: 'Tool.app/Contents/Info.plist', data: 'plist' },
+      { name: 'readme.txt', data: 'read me' },
+    ]);
+    mock.add({ full_name: 'acme/tool', releases: [{ tag: 'v1', assets: [{ name: 'Tool-mac.tar.gz', data: gzipSync(bundle) }] }] });
+    const root = makeRoot([releaseManifest({ asset: { pattern: 'Tool-mac.tar.gz' }, stripTopLevel: false, launch: { kind: 'exe', path: 'Tool.app' } })]);
+    const engine = makeEngine(root, mock, { platform: 'darwin', arch: 'arm64' });
+    await engine.install('tool');
+    const app = engine.appDir('tool');
+    const inside = path.join(app, 'Tool.app', 'Contents');
+    fs.rmSync(path.join(inside, 'MacOS', 'Tool'));
+    fs.writeFileSync(path.join(inside, 'stray.txt'), 'would break the seal');
+    fs.writeFileSync(path.join(app, 'beside.ini'), 'mine');
+
+    expect(await engine.repair('tool')).toMatchObject({ action: 'repair', version: 'v1' });
+    expect(read(inside, 'MacOS', 'Tool')).toBe('program');
+    expect(fs.existsSync(path.join(inside, 'stray.txt'))).toBe(false);
+    expect(read(app, 'beside.ini')).toBe('mine');
+  });
+
+  it('lets the fresh copy win where a file and a folder of the same name collide', async () => {
+    mock.add({ full_name: 'acme/tool', releases: [{ tag: 'v1', assets: [{ name: 'tool-v1-win-x64.zip', data: makeZip([{ name: 'tool.exe', data: 'exe' }, { name: 'extras', data: 'a file' }, { name: 'lib/a.dll', data: 'dll' }]) }] }] });
+    const engine = makeEngine(makeRoot([manifest()]), mock);
+    await engine.install('tool');
+    const app = engine.appDir('tool');
+    for (const gone of ['tool.exe', 'extras', 'lib']) fs.rmSync(path.join(app, gone), { recursive: true });
+    fs.mkdirSync(path.join(app, 'extras', 'deep'), { recursive: true });
+    fs.writeFileSync(path.join(app, 'extras', 'deep', 'x.txt'), 'x');
+    fs.writeFileSync(path.join(app, 'lib'), 'now a file');
+
+    expect(await engine.repair('tool')).toMatchObject({ action: 'repair' });
+    expect(read(app, 'extras')).toBe('a file');
+    expect(read(app, 'lib', 'a.dll')).toBe('dll');
+    expect(await healthOf(engine)).toMatchObject({ ok: true });
   });
 });
 

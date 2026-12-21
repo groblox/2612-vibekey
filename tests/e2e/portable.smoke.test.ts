@@ -66,7 +66,7 @@ describe('a drive that is used with Windows and a Mac', () => {
     await pw(wanted).toContainText(`Installed for ${otherName}, but not for this system: Atlas, Books.`);
     await pw(wanted).toContainText('No version for this system: Foreign tool.');
     await page.screenshot({ path: path.join(shots, 'elsewhere.png') });
-    await wanted.getByRole('button', { name: 'Atlas' }).click();
+    await wanted.getByRole('link', { name: 'Atlas' }).click();
     await pw(page.locator('#headline')).toHaveText('Atlas');
     await pw(wanted).toBeHidden();
     await page.goBack();
@@ -92,8 +92,9 @@ describe('a drive that is used with Windows and a Mac', () => {
     const atlas = page.locator('.card[data-id="atlas"]');
     await pw(atlas).toContainText('Damaged: launch target');
     await pw(atlas.getByRole('button', { name: 'Launch Atlas' })).toHaveCount(0);
-    await atlas.getByRole('button', { name: 'Repair Atlas' }).click();
+    await atlas.getByRole('button', { name: 'Repair Atlas' }).press('Enter');
     await pw(atlas.getByRole('button', { name: 'Launch Atlas' })).toBeVisible({ timeout: 15_000 });
+    await pw(atlas.getByRole('button', { name: 'Atlas', exact: true })).toBeFocused(); // not lost to the page
     expect(fs.readFileSync(file('atlas'), 'utf8')).toContain('v1');
 
     await page.locator('#btn-health').click();
@@ -104,6 +105,17 @@ describe('a drive that is used with Windows and a Mac', () => {
     await pw(page.locator('#headline')).toHaveText('Books');
     await pw(page.locator('#log')).toContainText('Repaired Books (v1)', { timeout: 15_000 });
     await pw(page.locator('#head-actions').getByRole('button', { name: 'Launch' })).toBeVisible();
+    await pw(page.locator('#headline')).toBeFocused();
+
+    // Asked for on the app's own page, and then from the panel while that page is open.
+    await page.locator('#head-actions').getByRole('button', { name: 'Repair' }).press('Enter');
+    await pw(page.locator('#log .entry', { hasText: 'Repaired Books (v1)' })).toHaveCount(2, { timeout: 15_000 });
+    await pw(page.locator('#headline')).toBeFocused();
+    fs.rmSync(file('books'));
+    await page.locator('#btn-health').click();
+    await page.locator('#dlg-health').getByRole('button', { name: 'Repair Books' }).press('Enter');
+    await pw(page.locator('#headline')).toBeFocused();
+    await pw(page.locator('#log .entry', { hasText: 'Repaired Books (v1)' })).toHaveCount(3, { timeout: 15_000 });
     await pw(page.locator('#health-word')).not.toHaveText('Needs attention');
     expect(fs.existsSync(file('books'))).toBe(true);
     expect(problems).toEqual([]);
@@ -131,7 +143,9 @@ describe('a drive that is used with Windows and a Mac', () => {
     await page.locator('#health-clean').click();
     await pw(page.locator('#health-clean')).toHaveCount(0);
     expect(asked[0]).toContain('Delete the previous versions of your apps?');
-    await pw(page.locator('.toast', { hasText: 'Freed' })).toBeVisible();
+    // Said inside the dialog, which covers the toasts, and where the focus now is.
+    await pw(page.locator('#health-cleaned')).toContainText('Freed');
+    await pw(page.locator('#health-cleaned')).toBeFocused();
     expect(fs.readdirSync(path.join(root, APPS, '.rollback'))).toEqual([]);
     await page.setViewportSize({ width: 320, height: 800 });
     expect(await page.locator('#dlg-health').evaluate((d) => d.scrollWidth - d.clientWidth)).toBeLessThanOrEqual(0);
@@ -144,7 +158,7 @@ describe('a drive that is used with Windows and a Mac', () => {
     const choose = async (name: string, text: string) => page.locator('#profile-input').setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(text) });
     await page.locator('#btn-health').click();
     await choose('holiday.json', 'not json');
-    await pw(page.locator('.toast.err')).toHaveText('holiday.json is not a VibeKey profile.');
+    await pw(page.locator('#dlg-health').getByRole('alert')).toHaveText('holiday.json is not a VibeKey profile.');
 
     const own = { id: 'mine', name: 'Mine', description: 'd', category: 'Productivity', type: 'github-repo', repo: 'me/mine', launch: { kind: 'static', path: 'index.html' } };
     const profile = { format: 'vibekey-profile', version: 1, config: { pinned: ['radio'] }, installed: [{ id: 'radio' }, { id: 'gone', name: 'Gone' }], userManifests: [own] };
@@ -152,6 +166,7 @@ describe('a drive that is used with Windows and a Mac', () => {
     await pw(page.locator('#dlg-health')).not.toBeVisible();
     expect(asked[0]).toMatch(/adds 1 app of its own to your catalog: Mine\.[\s\S]*Import only a profile you trust/);
     const wanted = page.locator('#wanted');
+    await pw(page.locator('#wanted-title')).toBeFocused();
     await pw(wanted).toContainText('From your profile');
     await pw(wanted).toContainText('Not installed here yet: Radio.');
     await pw(wanted).toContainText('No version for this system: Gone.');

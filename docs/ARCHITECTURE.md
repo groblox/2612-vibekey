@@ -20,6 +20,7 @@ The server and the CLI are thin front ends over one `Engine`. All state is files
 | `core/manifest.ts` | Manifest types, validation, per-platform merge, `{placeholder}` expansion |
 | `core/catalog.ts` | Loads `Catalog/*.json` and `Catalog/user/*.json` |
 | `core/launch.ts` | Starts programs, terminals, browser pages |
+| `core/portowner.ts` | Which program holds a port, and whether it is the app's |
 | `core/github.ts` | API client with ETag cache, token handling, downloads |
 | `core/extract.ts` | zip, tar (gz, bz2, xz), 7z, dmg, msi, gzip; all the archive safety rules |
 | `core/models.ts` | Large model files: finding copies on the computer, checking and listing them |
@@ -131,6 +132,7 @@ Python apps run through uv. Its Python, its package cache and each app's environ
 | `view` | A page of the launcher that drives the program at `path` (Voice to text, Picture ID) |
 
 - With `openUrl`, a page that already answers is just opened, so a second server is not started. Otherwise VibeKey starts the program and opens the page when it answers.
+- An answer alone does not say whose page it is, so VibeKey asks the system who listens on the port (`netstat` and the process list on Windows, `lsof` and `ps` on a Mac). It is the app's when that program runs from the app's folder or data folder, or names one of them on its command line, or descends from a process VibeKey started for the app (noted in `Data/.vibekey/started/`, until the computer restarts). Otherwise the launch stops and names the other program. When the system cannot say, the page is opened.
 - The environment is the launcher's own, plus `VIBEKEY_*`, plus the manifest's `env`.
 - `workdir: "data"` starts the program in `Data/<id>/`, and an argument such as `*.zim` becomes the matching file names.
 - On a Mac, console programs run through a generated `Data/<id>/launch.command`, because Terminal does not inherit the environment. Only variables that differ from the launcher's are written into it, so tokens are not saved.

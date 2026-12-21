@@ -6,6 +6,7 @@ import { findByGlob, isAppBundle, type Engine } from './engine.js';
 import { globToRegExp, hasGlob } from './glob.js';
 import { expandPlaceholders } from './manifest.js';
 import { isAppleDouble } from './paths.js';
+import { judge, listPort, rememberPid, startedPids, type ListPort } from './portowner.js';
 import { cmdQuote, defaultSpawner, prependPath, shellCommand, type Spawner } from './proc.js';
 
 export interface LaunchPlan {
@@ -28,6 +29,8 @@ export interface LaunchContext {
   dryRun?: boolean;
   spawner?: Spawner;
   fetchImpl?: typeof fetch;
+  /** Who is listening on a port; the system is asked unless a test says. */
+  listPort?: ListPort;
   /** Start (or reuse) a dedicated localhost server for an `isolated` static app; returns its base URL. */
   serveIsolated?: (id: string, appRoot: string) => Promise<string>;
 }
@@ -87,7 +90,7 @@ function isIntelOnly(file: string): boolean {
  * Terminal does not inherit our environment: every variable VibeKey changed has to be written into the
  * script. Only the changes are written, so tokens in the user's environment never reach the disk.
  */
-function openInTerminal(spawner: Spawner, cwd: string, argv: string[], env: NodeJS.ProcessEnv, contained = false, binDir = cwd, rosetta = false): void {
+function openInTerminal(spawner: Spawner, cwd: string, argv: string[], env: NodeJS.ProcessEnv, contained = false, binDir = cwd, rosetta = false) {
   const script = path.join(env.VIBEKEY_DATA_DIR!, 'launch.command');
   const lines = [
     '#!/bin/sh',
@@ -104,7 +107,7 @@ function openInTerminal(spawner: Spawner, cwd: string, argv: string[], env: Node
   ];
   fs.writeFileSync(script, `${lines.join('\n')}\n`);
   fs.chmodSync(script, 0o755);
-  spawner('open', [script], {});
+  return spawner('open', [script], {});
 }
 
 /** Replace `*.ext` with the names of the matching files in `dir`; `missing` is the first pattern that found none. */
@@ -121,8 +124,8 @@ function expandFiles(args: string[], dir: string): { args: string[]; missing?: s
 }
 
 /** Windows: a new terminal window that stays open after the command finishes. */
-function openInCmd(spawner: Spawner, id: string, cwd: string, commandLine: string, env: NodeJS.ProcessEnv): void {
-  spawner(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/k', `"title VibeKey: ${id} & ${commandLine}"`], { cwd, env, verbatim: true });
+function openInCmd(spawner: Spawner, id: string, cwd: string, commandLine: string, env: NodeJS.ProcessEnv) {
+  return spawner(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/k', `"title VibeKey: ${id} & ${commandLine}"`], { cwd, env, verbatim: true });
 }
 
 async function reachable(url: string, fetchImpl: typeof fetch): Promise<boolean> {
@@ -134,7 +137,25 @@ async function reachable(url: string, fetchImpl: typeof fetch): Promise<boolean>
   }
 }
 
-/** Open the browser once the app answers, without holding up the launch. */
+/**
+ * Whether the app's page is already being served, so that it only needs opening. Another program on the same port
+ * answers just as well: its page is not opened, and the app is not started into a port that is taken. When the
+ * system cannot say who it is, the answer is taken for the app's.
+ */
+async function alreadyUp(url: string, name: string, dirs: string[], record: string, ctx: LaunchContext): Promise<boolean> {
+  if (!(await reachable(url, ctx.fetchImpl ?? fetch))) return false;
+  const { hostname, port, protocol } = new URL(url);
+  const number = Number(port) || (protocol === 'https:' ? 443 : 80);
+  const owner = judge(await (ctx.listPort ?? listPort)(number), hostname, { dirs, pids: startedPids(record) });
+  if (owner.kind !== 'foreign') return true;
+  const { listener } = owner;
+  throw new Error(`Port ${number} is in use by another program (${listener.name}, process ${listener.pid}), so ${name} was not started. Close that program and launch again. If that page is ${name} after all, open ${url} in your browser.`);
+}
+
+/**
+ * Open the browser once the app answers, without holding up the launch. Only used when nothing answered before the
+ * app was started, so what answers now is what was started.
+ */
 function openWhenUp(url: string, spawner: Spawner, fetchImpl: typeof fetch, timeoutMs = 30_000): void {
   const end = Date.now() + timeoutMs;
   void (async () => {
@@ -158,6 +179,8 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
 
   const env: NodeJS.ProcessEnv = { ...engine.appEnv(id), VIBEKEY_APP_DIR: appRoot };
   fs.mkdirSync(env.VIBEKEY_DATA_DIR!, { recursive: true });
+  const ownDirs = [appRoot, env.VIBEKEY_DATA_DIR!];
+  const record = path.join(engine.paths.state, 'started', `${id}.json`);
 
   switch (launch.kind) {
     case 'exe': {
@@ -171,25 +194,27 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
       const plan: LaunchPlan = { id, kind: 'exe', description: `${path.basename(exe)} ${args.join(' ')}`.trim(), file: exe, args, cwd, ...(launch.openUrl ? { url: launch.openUrl } : {}), console: launch.console === true, started: false };
       if (ctx.dryRun) return plan;
       // A web app that is already up only needs its page: a second server would fight over the port.
-      if (launch.openUrl && (await reachable(launch.openUrl, ctx.fetchImpl ?? fetch))) {
+      if (launch.openUrl && (await alreadyUp(launch.openUrl, m.name, ownDirs, record, ctx))) {
         openExternal(launch.openUrl, spawner);
         return { ...plan, description: `open ${launch.openUrl}`, started: true };
       }
       if (missing) throw new Error(`Nothing to open yet: put ${missing} files in Data/${id}/ first.${m.offlineNote ? ` ${m.offlineNote}` : ''}`);
+      let child;
       if (engine.platform === 'darwin' && isAppBundle(exe)) {
-        spawner('open', ['-n', exe, ...(args.length ? ['--args', ...args] : [])], { cwd, env });
+        child = spawner('open', ['-n', exe, ...(args.length ? ['--args', ...args] : [])], { cwd, env });
       } else if (engine.platform === 'darwin' && launch.console) {
-        openInTerminal(spawner, cwd, [exe, ...args], env, info.method === 'installer', binDir, engine.arch === 'arm64' && isIntelOnly(exe));
+        child = openInTerminal(spawner, cwd, [exe, ...args], env, info.method === 'installer', binDir, engine.arch === 'arm64' && isIntelOnly(exe));
       } else if (engine.platform === 'win32' && /\.(bat|cmd)$/i.test(exe)) {
         // Batch files need a shell; spawner's detached console gives them their own window.
         const cmdline = [exe, ...args].map(cmdQuote).join(' ');
-        spawner(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"title VibeKey: ${id} & ${cmdline}"`], { cwd, env, verbatim: true });
+        child = spawner(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"title VibeKey: ${id} & ${cmdline}"`], { cwd, env, verbatim: true });
       } else if (engine.platform === 'win32' && launch.console) {
         // Open a terminal with the app's folder on PATH so the tool is usable straight away.
-        openInCmd(spawner, id, cwd, [exe, ...args].map(cmdQuote).join(' '), prependPath(env, binDir));
+        child = openInCmd(spawner, id, cwd, [exe, ...args].map(cmdQuote).join(' '), prependPath(env, binDir));
       } else {
-        spawner(exe, args, { cwd, env: prependPath(env, binDir) });
+        child = spawner(exe, args, { cwd, env: prependPath(env, binDir) });
       }
+      if (launch.openUrl && child?.pid) rememberPid(record, child.pid);
       // Loading a large Python app from a USB drive can take minutes.
       if (launch.openUrl) openWhenUp(launch.openUrl, spawner, ctx.fetchImpl ?? fetch, 5 * 60_000);
       return { ...plan, started: true };
@@ -208,14 +233,18 @@ export async function launchApp(engine: Engine, id: string, ctx: LaunchContext =
         started: false,
       };
       if (ctx.dryRun) return plan;
-      if (launch.openUrl && (await reachable(launch.openUrl, ctx.fetchImpl ?? fetch))) {
+      if (launch.openUrl && (await alreadyUp(launch.openUrl, m.name, ownDirs, record, ctx))) {
         openExternal(launch.openUrl, spawner);
         return { ...plan, description: `open ${launch.openUrl}`, started: true };
       }
       const argv = [launch.command, ...args];
-      if (launch.console && engine.platform === 'darwin') openInTerminal(spawner, appRoot, argv, env);
-      else if (launch.console && engine.platform === 'win32') openInCmd(spawner, id, appRoot, argv.map(cmdQuote).join(' '), env);
-      else spawner(sc.file, sc.args, { cwd: appRoot, env, verbatim: sc.verbatim });
+      const child =
+        launch.console && engine.platform === 'darwin'
+          ? openInTerminal(spawner, appRoot, argv, env)
+          : launch.console && engine.platform === 'win32'
+            ? openInCmd(spawner, id, appRoot, argv.map(cmdQuote).join(' '), env)
+            : spawner(sc.file, sc.args, { cwd: appRoot, env, verbatim: sc.verbatim });
+      if (launch.openUrl && child?.pid) rememberPid(record, child.pid);
       if (launch.openUrl) openWhenUp(launch.openUrl, spawner, ctx.fetchImpl ?? fetch);
       return { ...plan, started: true };
     }
