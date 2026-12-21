@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { Engine, type Progress } from './core/engine.js';
+import { Engine, type OperationResult, type Progress } from './core/engine.js';
 import { Converter, extensionOf } from './core/convert.js';
 import { inspectGithub } from './core/inspect.js';
 import { launchApp, openFolder, browserCommand } from './core/launch.js';
@@ -32,6 +32,7 @@ Usage: vibekey [--root <dir>] <command> [options]
   install <id…>                   install (or update) packages
   update <id…> | update --all     update packages from GitHub
   rollback <id>                   swap back to the previous version
+  repair <id…> | --all            download damaged apps again; data and settings stay (--all: every broken one)
   remove <id> [--purge]           uninstall (keeps Data/<id>/ unless --purge)
   launch <id>                     start an installed app
   open <id>                       open an app's folder
@@ -45,7 +46,9 @@ Usage: vibekey [--root <dir>] <command> [options]
                                   inspect a repo and generate a manifest
   pin <id> | unpin <id>
   catalog list | enable <name> | disable <name>
+  elsewhere [--install] [--json]  apps this drive has for its other systems but not here; --install gets them
   export [file] | import <file> [--install]
+  clean [--json]                  delete the previous versions kept for rollback
   health [--json]                 portable-state and per-app report (read-only; exit 1 on problems)
 
 Environment: VIBEKEY_ROOT, GITHUB_TOKEN / GH_TOKEN (or \`gh auth login\`) to avoid API rate limits.
@@ -86,6 +89,22 @@ function progressPrinter(io: CliIO, prefix = ''): (p: Progress) => void {
       if (p.phase !== 'done') io.err(`${prefix}  ${p.phase}${p.message ? `: ${p.message}` : ''}`);
     }
   };
+}
+
+/** One after the other: a failure is reported and the rest still go ahead. Returns the exit code. */
+async function installEach(ids: string[], run: (id: string, progress: (p: Progress) => void) => Promise<OperationResult>, io: CliIO): Promise<number> {
+  let code = 0;
+  for (const id of ids) {
+    try {
+      const r = await run(id, progressPrinter(io, id));
+      io.out(r.message);
+      for (const w of r.warnings) io.err(`  note: ${w}`);
+    } catch (e) {
+      io.err(`${id}: ${(e as Error).message}`);
+      code = 1;
+    }
+  }
+  return code;
 }
 
 function openUi(url: string, appMode: boolean): void {
@@ -245,18 +264,34 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
           for (const r of res) (r.failed ? io.err : io.out)(r.message);
           return res.some((r) => r.failed) ? 1 : 0;
         }
-        let code = 0;
-        for (const id of need('id…')) {
-          try {
-            const r = cmd === 'install' ? await engine.install(id, progressPrinter(io, id)) : await engine.update(id, progressPrinter(io, id));
-            io.out(r.message);
-            for (const w of r.warnings) io.err(`  note: ${w}`);
-          } catch (e) {
-            io.err(`${id}: ${(e as Error).message}`);
-            code = 1;
-          }
+        return installEach(need('id…'), (id, progress) => (cmd === 'install' ? engine.install(id, progress) : engine.update(id, progress)), io);
+      }
+      case 'repair': {
+        const ids = v.all ? (await engine.health()).apps.filter((a) => a.repairable).map((a) => a.id) : need('id…');
+        if (!ids.length) io.out('Nothing needs repair.');
+        return installEach(ids, (id, progress) => engine.repair(id, progress), io);
+      }
+      case 'elsewhere': {
+        const e = engine.elsewhere();
+        if (v.install) return installEach(e.missing.map((a) => a.id), (id, progress) => engine.install(id, progress), io);
+        if (json) io.out(JSON.stringify(e, null, 2));
+        else if (!e.systems.length) io.out('This drive holds no apps for another system.');
+        else {
+          io.out(e.missing.length ? `Installed for ${e.systems.join(' and ')}, but not here:` : `Everything installed for ${e.systems.join(' and ')} that runs here is installed here too.`);
+          table(e.missing.map((a) => [`  ${a.id}`, a.name]), io);
+          if (e.unavailable.length) io.out(`Not available for this system: ${e.unavailable.join(', ')}`);
+          if (e.missing.length) io.out('Install them with `vibekey elsewhere --install`.');
         }
-        return code;
+        return 0;
+      }
+      case 'clean': {
+        const r = await engine.clean();
+        if (json) io.out(JSON.stringify(r, null, 2));
+        else {
+          io.out(r.removed.length ? `Freed ${fmtBytes(r.freed)}: the previous version of ${r.removed.join(', ')}` : 'There was nothing to delete.');
+          for (const k of r.kept) io.err(`  kept ${k.id}: ${k.reason}`);
+        }
+        return 0;
       }
       case 'rollback': {
         const r = await engine.rollback(need('id')[0]!);
@@ -406,16 +441,21 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
         const file = need('file')[0]!;
         const r = await engine.importProfile(JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')), { install: v.install === true, onProgress: (id, p) => progressPrinter(io, id)(p) });
         io.out(`Imported ${r.manifestsAdded.length} manifest(s). ${r.missing.length} app(s) not installed${r.missing.length ? `: ${r.missing.join(', ')}` : ''}.`);
+        if (r.manifestsKept.length) io.out(`Kept your own version of: ${r.manifestsKept.join(', ')}`);
+        if (r.unavailable.length) io.out(`Not available for this system: ${r.unavailable.join(', ')}`);
         for (const x of r.rejected) io.err(`rejected: ${x}`);
         for (const x of r.failed) io.err(`failed: ${x}`);
         return r.failed.length ? 1 : 0;
       }
       case 'health': {
-        const h = await engine.health();
+        const h = await engine.health({ format: true });
         if (json) io.out(JSON.stringify(h, null, 2));
         else {
           io.out(`Root:      ${h.root}`);
-          io.out(`Footprint: ${fmtBytes(h.bytes.total)} (apps ${fmtBytes(h.bytes.apps)}, data ${fmtBytes(h.bytes.data)}, rollback ${fmtBytes(h.bytes.rollback)})`);
+          io.out(`Footprint: ${fmtBytes(h.bytes.total)} (apps ${fmtBytes(h.bytes.apps)}, data ${fmtBytes(h.bytes.data)}, rollback ${fmtBytes(h.bytes.rollback)}${h.otherSystems.map((o) => `, for ${o.system} ${fmtBytes(o.bytes)}`).join('')})`);
+          for (const i of h.space.slice(0, 5)) io.out(`  ${fmtBytes(i.program + i.data + i.previous).padStart(8)}  ${i.name}`);
+          if (h.drive) io.out(`Drive:     ${fmtBytes(h.drive.free)} free of ${fmtBytes(h.drive.total)}${h.drive.format ? `, ${h.drive.format}` : ''}`);
+          if (h.drive?.advice) io.out(`  ${h.drive.advice}`);
           io.out(`Portable:  ${h.portable ? 'YES — self-contained' : 'NO — see warnings'}`);
           for (const c of h.checks) io.out(`  [${c.ok ? 'ok' : '!!'}] ${c.label} — ${c.detail}`);
           const broken = h.apps.filter((a) => !a.ok);
@@ -423,6 +463,7 @@ export async function runCli(argv: string[], io: CliIO, env: NodeJS.ProcessEnv =
           for (const a of broken) {
             for (const p of a.problems) io.out(`  [!!] ${a.id} — ${p.message}`);
           }
+          if (broken.some((a) => a.repairable)) io.out('Put them back with `vibekey repair --all`.');
         }
         return h.portable && h.healthy ? 0 : 1;
       }

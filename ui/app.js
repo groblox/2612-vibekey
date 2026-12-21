@@ -21,6 +21,8 @@ const state = {
   log: [], // newest first: { at, name, text, err }
   checking: false,
   batch: null, // 'install' | 'update' while a list of apps is worked through
+  broken: new Map(), // appId -> what is wrong with it, for apps that a repair puts right
+  profile: null, // what an imported profile lists and is not here: { missing, unavailable }
   inspected: null,
 };
 
@@ -115,7 +117,7 @@ function readAddress() {
   else if (state.page) state.app = null;
   else {
     state.app = null;
-    state.view = Object.hasOwn(IN_VIEW, parts[0]) ? parts[0] : apps().some((a) => a.installed) ? 'installed' : 'discover';
+    state.view = Object.hasOwn(IN_VIEW, parts[0]) ? parts[0] : apps().some((a) => a.installed) || state.data?.elsewhere.missing.length ? 'installed' : 'discover';
     state.category = (state.data?.categories ?? []).includes(parts[1]) ? parts[1] : 'all';
   }
   if (state.page && state.page !== was) void PAGES[state.page].enter();
@@ -206,6 +208,7 @@ function mainActions(a, size = '') {
   const busy = state.jobs.has(a.id);
   const lacking = a.installed ? needsMissing(a) : [];
   if (!a.installed) return [actButton(a, 'install', 'Install', 'download', () => startJob(a, 'install'), size || 'primary', busy)];
+  if (state.broken.has(a.id)) return [actButton(a, 'repair', 'Repair', 'repair', () => startJob(a, 'repair'), size || 'primary', busy)];
   return [
     actButton(a, 'launch', 'Launch', 'play', () => launch(a), size || 'primary', busy),
     // Installing again adds what it runs on; that can be missing when the app came with an older VibeKey.
@@ -238,7 +241,7 @@ function jobBlock(a) {
     paintJob(block, job);
     return block;
   }
-  const failure = state.failures.get(a.id);
+  const failure = state.failures.get(a.id) ?? (a.installed && state.broken.has(a.id) ? `Damaged: ${state.broken.get(a.id)}.` : null);
   return failure ? el('p', { class: 'failure', text: failure }) : null;
 }
 
@@ -312,6 +315,7 @@ function renderList() {
   $('#lede').hidden = true;
   $('#head-actions').replaceChildren(...headActions().filter(Boolean));
   $('#grid').replaceChildren(...list.map(card));
+  renderWanted();
   const text = list.length ? '' : emptyText();
   const elsewhere = !list.length && state.query.trim() && (state.view !== 'discover' || state.category !== 'all');
   $('#empty').hidden = !text;
@@ -321,6 +325,32 @@ function renderList() {
   if (PICTURES[state.view]) return PICTURES[state.view];
   const own = inView().map((a) => appEmoji(a.manifest));
   return own.length ? own : ['📦'];
+}
+
+/** Apps that belong in this list but are not installed here: from an imported profile, or this drive's other systems. */
+function renderWanted() {
+  const { elsewhere } = state.data;
+  const from = state.profile ?? elsewhere;
+  // The profile was read a while ago; some of it may be installed by now.
+  const missing = from.missing.map((m) => byId(m.id)).filter((a) => a && !a.installed);
+  const show = state.view === 'installed' && state.category === 'all' && !state.query.trim() && (missing.length > 0 || (state.profile && from.unavailable.length > 0));
+  $('#wanted').hidden = !show;
+  if (!show) return $('#wanted').replaceChildren();
+  // Links, not buttons: a long name has to break across lines like the sentence around it.
+  const names = missing.flatMap((a, i) => [i ? ', ' : '', el('a', { class: 'link', href: address({ app: a.id }) }, a.manifest.name)]);
+  const none = from.unavailable.length ? `${missing.length ? 'No' : 'Your profile also lists apps with no'} version for this system: ${from.unavailable.join(', ')}.` : null;
+  $('#wanted').replaceChildren(
+    ...[
+      el('h2', { id: 'wanted-title', tabindex: '-1', text: state.profile ? 'From your profile' : 'Also on this drive' }),
+      missing.length > 0 && el('p', {}, state.profile ? 'Not installed here yet: ' : `Installed for ${elsewhere.systems.join(' and ')}, but not for this system: `, names, '.'),
+      none && el('p', { class: 'dim', text: none }),
+      missing.length > 0 && el('button', { type: 'button', class: 'btn', id: 'wanted-install', disabled: !!state.batch, onclick: () => installWanted(missing) }, icon('download'), state.batch === 'install' ? 'Installing…' : missing.length === 1 ? `Install ${missing[0].manifest.name}` : `Install all ${missing.length}`),
+    ].filter(Boolean),
+  );
+}
+
+async function installWanted(list) {
+  if (list.length === 1 || confirm(`Install ${count(list.length, 'app')} for this system?${state.profile ? '' : ' They use the data that is already on this drive.'}`)) await workThrough('install', list);
 }
 
 // ───────────── rendering: one app ─────────────
@@ -355,6 +385,7 @@ function renderApp(a) {
       on && actButton(a, 'folder', 'Open folder', 'folder', () => run(() => api(`open-folder/${a.id}`, { method: 'POST' }))),
       link && el('a', { class: 'btn', href: link[0], target: '_blank', rel: 'noopener noreferrer', 'data-act': 'website' }, icon('out'), link[1]),
       a.hasRollback && actButton(a, 'rollback', 'Roll back', 'back', () => change(a, 'rollback'), '', busy),
+      on && !state.broken.has(a.id) && canRepair(a) && actButton(a, 'repair', 'Repair', 'repair', () => repair(a), '', busy),
       on && actButton(a, 'remove', 'Uninstall', 'bin', () => doRemove(a), 'ghost', busy),
       pinButton(a),
     ].filter(Boolean),
@@ -626,6 +657,7 @@ function render() {
   document.title = title ? `${title} · VibeKey` : 'VibeKey';
   document.body.classList.toggle('on-app', !list);
   $('#grid').hidden = !list;
+  if (!list) $('#wanted').hidden = true;
   $('#page').hidden = list;
   if (!list) $('#empty').hidden = true;
   renderNav();
@@ -633,7 +665,12 @@ function render() {
   renderStatus();
   renderLog();
   drawHero(emoji);
-  if (same && !f.isConnected) $(same)?.focus({ preventScroll: true });
+  if (same && !f.isConnected) {
+    // While its job runs a button is disabled, and afterwards it may be gone (Repair, Install): focus stays with the app.
+    const next = $(same);
+    const fallback = (inCard && $(`.card[data-id="${CSS.escape(inCard)}"] .card-open`)) || $('#headline');
+    (next && !next.disabled ? next : fallback).focus({ preventScroll: true });
+  }
 }
 
 function renderStatus() {
@@ -726,6 +763,13 @@ const change = (a, action) =>
 
 async function doRemove(a) {
   if (confirm(`Uninstall ${a.manifest.name}? ${a.manifest.models ? 'Its downloaded models are deleted too.' : `Your data in Data/${a.id}/ is kept.`}`)) await change(a, 'remove');
+}
+
+/** Not a link to a page or folder of the person's own, of which there is no copy to put right. */
+const canRepair = (a) => a.manifest.type !== 'local-app' || a.installed.method === 'copy';
+
+async function repair(a) {
+  if (confirm(`Download ${a.manifest.name} again? Use this when it does not start or behaves oddly. Your data and settings are kept. Changes you made to files that came with the program are not.`)) await startJob(a, 'repair');
 }
 
 async function startJob(a, kind) {
@@ -877,16 +921,24 @@ async function saveManifest(install) {
 
 // ───────────── Portable folder ─────────────
 
+/** Too little for one of the larger apps, let alone its update, which needs room for both versions. */
+const LOW_SPACE = 1024 ** 3;
+
 async function loadHealthBadge(fresh = false) {
   try {
     const h = await api(`health${fresh ? '?fresh' : ''}`);
     const broken = h.apps.filter((a) => !a.ok).length;
     const ok = h.portable && !broken && !h.catalogErrors.length;
-    $('#health-dot').className = `dot ${ok ? 'ok' : 'bad'}`;
-    $('#health-word').textContent = ok ? 'Good' : 'Needs attention';
-    $('#health-word').className = `word${ok ? '' : ' bad'}`;
+    const full = ok && h.drive?.free < LOW_SPACE;
+    $('#health-dot').className = `dot ${full ? 'warn' : ok ? 'ok' : 'bad'}`;
+    $('#health-word').textContent = full ? 'Almost full' : ok ? 'Good' : 'Needs attention';
+    $('#health-word').className = `word${full ? ' warn' : ok ? '' : ' bad'}`;
     $('#health-label').textContent = `${fmtBytes(h.bytes.total)}, ${count(h.installedCount, 'app')} installed`;
-    $('#health-sub').textContent = broken ? count(broken, 'broken app') : h.catalogErrors.length ? 'Part of a catalog could not be read' : '';
+    $('#health-sub').textContent = broken ? count(broken, 'broken app') : h.catalogErrors.length ? 'Part of a catalog could not be read' : h.drive ? `${fmtBytes(h.drive.free)} free on this drive` : '';
+    const now = new Map(h.apps.filter((a) => a.repairable).map((a) => [a.id, a.problems.map((p) => p.message).join('; ')]));
+    const changed = JSON.stringify([...now]) !== JSON.stringify([...state.broken]);
+    state.broken = now;
+    if (changed) render();
     return h;
   } catch {
     $('#health-label').textContent = 'Could not be checked';
@@ -894,28 +946,62 @@ async function loadHealthBadge(fresh = false) {
   }
 }
 
-async function openHealth() {
+function healthProblem(message) {
+  if (!$('#dlg-health').open) return toast(message, true);
+  // A message outside an open dialog is covered by it, and hidden from screen readers.
+  $('#health-error').hidden = false;
+  $('#health-error').textContent = message;
+  $('#health-error').scrollIntoView({ block: 'nearest' });
+}
+
+/** `cleaned` says what deleting the rollback copies did. */
+async function openHealth(cleaned) {
+  $('#health-error').hidden = true;
   const h = await loadHealthBadge(true);
   if (!h) return toast('The portable folder could not be checked', true);
   state.data = await api('state'); // the check also re-reads the catalogs
   render();
   const broken = h.apps.filter((a) => !a.ok);
-  const line = (ok, label, ...details) => el('li', {}, el('span', { class: `dot ${ok ? 'ok' : 'bad'}`, role: 'img', 'aria-label': ok ? 'Good' : 'Problem' }), el('div', {}, label, details.map((d) => el('small', { text: d }))));
+  const line = (ok, label, ...details) => el('li', {}, el('span', { class: `dot ${ok ? 'ok' : 'bad'}`, role: 'img', 'aria-label': ok ? 'Good' : 'Problem' }), el('div', {}, label, details.map((d) => (d.nodeType ? d : el('small', { text: d })))));
+  const mend = (a) => {
+    const app = a.repairable && byId(a.id);
+    if (!app) return [];
+    const start = () => {
+      const here = state.app === a.id;
+      $('#dlg-health').close();
+      go({ app: a.id }); // where its progress is shown
+      // Closing put focus back on the status button; arriving on another page moves it, staying does not.
+      if (here) $('#headline').focus({ preventScroll: true });
+      void startJob(app, 'repair');
+    };
+    return [el('button', { type: 'button', class: 'btn small', 'data-repair': a.id, 'aria-label': `Repair ${a.name}`, disabled: state.jobs.has(a.id), onclick: start }, icon('repair'), 'Repair')];
+  };
+  const size = (i) => i.program + i.data + i.previous;
+  const parts = (i) => [i.program && `program ${fmtBytes(i.program)}`, i.data && `data ${fmtBytes(i.data)}`, i.previous && `previous version ${fmtBytes(i.previous)}`].filter(Boolean).join(', ');
+  const largest = h.space.slice(0, 6).map((i) => el('li', {}, el('span', { class: 'name', text: i.name }), el('span', { class: 'size', text: fmtBytes(size(i)) }), el('small', { text: parts(i) })));
   const facts = [
     ['Folder', h.root],
     ['Apps', fmtBytes(h.bytes.apps)],
+    ...h.otherSystems.map((o) => [`For ${o.system}`, fmtBytes(o.bytes)]),
     ['Your data', fmtBytes(h.bytes.data)],
     ['Rollback copies', fmtBytes(h.bytes.rollback)],
     ['Total', fmtBytes(h.bytes.total)],
+    ...(h.drive ? [['Drive', `${fmtBytes(h.drive.free)} free of ${fmtBytes(h.drive.total)}${h.drive.format ? `, ${h.drive.format}` : ''}`]] : []),
     ['System', `${h.platform}, Node ${h.node}`],
   ];
   if (h.rate?.remaining != null) facts.push(['GitHub requests', `${h.rate.remaining} of ${h.rate.limit} left${h.rate.authenticated ? ', signed in' : ''}`]);
   const section = (title, id, items) => (items.length ? [el('h3', { text: `${title} (${items.length})` }), el('ul', { class: 'checks', id }, items)] : []);
   $('#health-body').replaceChildren(...[
     el('p', { class: h.portable ? '' : 'alert', text: h.portable ? 'Everything VibeKey needs is inside one folder. Copy or move it to another drive and it keeps working.' : 'Some apps point outside this folder and will not travel with it.' }),
-    ...section('Broken apps', 'health-broken', broken.map((a) => line(false, a.name === a.id ? a.id : `${a.name} (${h.appsDir}/${a.id})`, ...a.problems.map((p) => p.message)))),
+    ...section('Broken apps', 'health-broken', broken.map((a) => line(false, a.name === a.id ? a.id : `${a.name} (${h.appsDir}/${a.id})`, ...a.problems.map((p) => p.message), ...mend(a)))),
     ...section('Catalog entries that could not be read', 'health-catalogs', h.catalogErrors.map((e) => line(false, e))),
     el('dl', { class: 'kv' }, facts.map(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })])),
+    h.drive?.advice && el('p', { class: 'dim', id: 'drive-advice', text: h.drive.advice }),
+    largest.length > 0 && el('h3', { text: 'What takes the most space' }),
+    largest.length > 0 && el('ul', { class: 'space', id: 'health-space' }, largest),
+    cleaned && el('p', { id: 'health-cleaned', tabindex: '-1', text: cleaned }),
+    h.bytes.rollback > 0 && el('button', { type: 'button', class: 'btn small', id: 'health-clean', onclick: cleanUp }, icon('bin'), `Delete rollback copies, ${fmtBytes(h.bytes.rollback)}`),
+    el('h3', { text: 'Checks' }),
     el('ul', { class: 'checks', id: 'health-checks' }, h.checks.map((c) => line(c.ok, c.label, c.detail))),
     el('h3', { text: 'Catalogs' }),
     ...(state.data?.catalogs ?? [])
@@ -927,6 +1013,60 @@ async function openHealth() {
     state.data?.standalone && el('p', { class: 'dim licenses' }, 'VibeKey includes Node.js and other open-source software. ', el('a', { class: 'link', href: 'licenses.txt', target: '_blank' }, 'Licenses')),
   ].filter(Boolean));
   if (!$('#dlg-health').open) $('#dlg-health').showModal();
+  if (cleaned) $('#health-cleaned').focus();
+}
+
+async function cleanUp() {
+  if (!confirm('Delete the previous versions of your apps? You can roll an app back again after its next update. Your data is kept.')) return;
+  try {
+    const { freed, removed, kept } = await api('clean', { method: 'POST', body: {} });
+    const name = (id) => byId(id)?.manifest.name ?? id;
+    const text = `${removed.length ? `Freed ${fmtBytes(freed)}` : 'Nothing was deleted'}${kept.length ? `. Kept ${kept.map((k) => `${name(k.id)}: ${k.reason}`).join('; ')}` : ''}`;
+    note('Portable folder', text);
+    await refresh();
+    await openHealth(text);
+  } catch (e) {
+    healthProblem(e.message);
+  }
+}
+
+async function importProfile(file) {
+  $('#health-error').hidden = true;
+  try {
+    let profile;
+    try {
+      profile = JSON.parse(await file.text());
+    } catch {
+      throw new Error(`${file.name} is not a VibeKey profile.`);
+    }
+    const own = Array.isArray(profile?.userManifests) ? profile.userManifests.map((m) => m?.name ?? m?.id) : [];
+    if (own.length && !confirm(`This profile adds ${count(own.length, 'app')} of its own to your catalog: ${own.join(', ')}.\n\nInstalling such an app can run commands on this computer. Import only a profile you trust.`)) return;
+    const r = await api('import', { method: 'POST', body: profile });
+    state.profile = { missing: r.missing, unavailable: r.unavailable };
+    clearSearch();
+    await refresh(); // names the apps the profile brought along
+    const text = [
+      'Profile imported',
+      r.missing.length ? `${count(r.missing.length, 'app')} to install` : 'its apps are already here',
+      r.manifestsKept.length && `kept your own version of ${r.manifestsKept.map((id) => byId(id)?.manifest.name ?? id).join(', ')}`,
+      r.rejected.length && `${count(r.rejected.length, 'entry', 'entries')} could not be read`,
+    ].filter(Boolean).join('. ');
+    $('#dlg-health').close();
+    toast(text);
+    note('Portable folder', text);
+    // Closing put focus back on the status button. What the import did is in the list, so go on to there.
+    const arrive = () => ($('#wanted').hidden ? $('#headline') : $('#wanted-title')).focus();
+    const installed = address({ view: 'installed' });
+    if (location.hash === installed) {
+      readAddress();
+      arrive();
+    } else {
+      window.addEventListener('hashchange', arrive, { once: true }); // after readAddress, which was there first
+      location.hash = installed;
+    }
+  } catch (e) {
+    healthProblem(e.message);
+  }
 }
 
 // ───────────── wiring ─────────────
@@ -997,7 +1137,13 @@ document.addEventListener('drop', (e) => {
   PAGES[state.page].drop(files);
 });
 $('#btn-kit').addEventListener('click', () => go({ view: 'kit' }));
-$('#btn-health').addEventListener('click', openHealth);
+$('#btn-health').addEventListener('click', () => openHealth());
+$('#health-import').addEventListener('click', () => $('#profile-input').click());
+$('#profile-input').addEventListener('change', (e) => {
+  const [file] = e.target.files;
+  e.target.value = ''; // so that choosing the same file again counts
+  if (file) void importProfile(file);
+});
 $('#log-clear').addEventListener('click', () => {
   state.log = [];
   renderLog();

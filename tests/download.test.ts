@@ -247,7 +247,8 @@ describe('launch', () => {
     await engine.install('web');
     expect(fs.readFileSync(path.join(engine.paths.root, APPS, 'web', 'seen.txt'), 'utf8')).toBe(path.join(engine.paths.data, 'web', 'garden'));
     const { calls, spawner } = recorder();
-    const plan = await launchApp(engine, 'web', { spawner });
+    const ownProgram = async () => [{ pid: 1, name: 'node', address: '127.0.0.1', chain: [1], paths: [path.join(engine.paths.root, APPS, 'web')] }];
+    const plan = await launchApp(engine, 'web', { spawner, listPort: ownProgram });
     expect(plan.description).toBe(`open ${mock.base}/`);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.args.join(' ')).toContain(mock.base);

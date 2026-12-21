@@ -282,11 +282,11 @@ export class GithubClient {
     }
   }
 
-  /** Stream a URL to disk, hashing as we go. The auth token is only sent to the API origin. */
+  /** Stream a URL to disk, hashing as we go. The auth token is only sent to the API origin. `onStart` learns the size first and may refuse it. */
   async download(
     url: string,
     dest: string,
-    opts: { onProgress?: (received: number, total?: number) => void; signal?: AbortSignal; accept?: string } = {},
+    opts: { onStart?: (total?: number) => Promise<void>; onProgress?: (received: number, total?: number) => void; signal?: AbortSignal; accept?: string } = {},
   ): Promise<{ size: number; sha256: string }> {
     const headers = await this.headers(url, { accept: opts.accept ?? '*/*' });
     // No limit on the whole transfer: a large file on a slow line is fine as long as data keeps coming.
@@ -306,13 +306,19 @@ export class GithubClient {
     url: string,
     dest: string,
     headers: Record<string, string>,
-    opts: { onProgress?: (received: number, total?: number) => void },
+    opts: { onStart?: (total?: number) => Promise<void>; onProgress?: (received: number, total?: number) => void },
     signal: AbortSignal,
     onData: () => void,
   ): Promise<{ size: number; sha256: string }> {
     const res = await this.fetchImpl(url, { headers, redirect: 'follow', signal });
     if (!res.ok || !res.body) throw await this.errorFor(res, url);
     const total = Number(res.headers.get('content-length')) || undefined;
+    try {
+      await opts.onStart?.(total);
+    } catch (e) {
+      await res.body.cancel().catch(() => undefined);
+      throw e;
+    }
     const hash = createHash('sha256');
     let received = 0;
     const meter = new Transform({

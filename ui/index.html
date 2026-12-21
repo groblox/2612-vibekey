@@ -40,6 +40,7 @@
       </header>
       <div id="grid" class="grid" role="list"></div>
       <p id="empty" class="empty" hidden></p>
+      <section id="wanted" class="wanted" aria-labelledby="wanted-title" hidden></section>
       <section id="page" hidden></section>
     </main>
 
@@ -109,7 +110,10 @@
         <button type="button" class="icon-btn" data-close aria-label="Close">&times;</button>
       </header>
       <div id="health-body"></div>
+      <p id="health-error" class="alert" role="alert" hidden></p>
       <footer class="dialog-foot">
+        <input type="file" id="profile-input" accept=".json,application/json" aria-label="Profile" hidden>
+        <button type="button" id="health-import" class="btn">Import profile</button>
         <a id="health-export" class="btn" href="/api/export" download>Export profile</a>
         <button type="button" class="btn primary" data-close>Done</button>
       </footer>

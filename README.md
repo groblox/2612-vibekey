@@ -36,6 +36,8 @@ Everything VibeKey creates goes into one folder beside it, `VibeKeyFiles`. Put b
 
 To share one drive between Windows and Mac, format it **exFAT**. Some Mac apps contain symbolic links that exFAT may not hold; if one fails to install, keep the folder on a Mac-formatted disk.
 
+On the second system, **Installed** lists what the drive already holds for the first under **Also on this drive**, and one button installs all of it. Your data is shared, so only the programs are downloaded.
+
 ### Optional
 
 - **git**. Without it, repository packages are downloaded as archives.
@@ -79,11 +81,18 @@ Also keep in mind that a laptop and a small battery or power station go much fur
 | Open folder | Show the installed files |
 | GitHub / Website | The project's page |
 | Roll back | Return to the previous version, when there is one |
+| Repair | Download the program again when it is damaged or does not start. Data, settings and files you added stay; changes to files that came with it do not. Takes the place of Launch when a check finds a program missing or empty |
 | Uninstall | Remove the program and keep `Data/<id>/` |
 
 **Discover** also has **Add from GitHub**. **Installed** and **Updates** have **Check for updates** and, when something is out of date, **Update all**. Nothing updates by itself.
 
-**Right** (below the list in a narrow window): **Status** and what VibeKey did since you opened the page. Click **Portable folder** to see disk use and broken installs, turn catalogs on and off, and export your profile (favorites, catalog choices and your own added apps).
+**Right** (below the list in a narrow window): **Status** and what VibeKey did since you opened the page. Click **Portable folder** to:
+
+- see what takes the most space, how much is free, and what the drive's format cannot do;
+- repair broken installs;
+- delete rollback copies. A copy stays when it holds newer settings than the version in use, or when the app has no working version beside it;
+- turn catalogs on and off;
+- export or import your profile: which apps are installed, favorites, catalog choices and your own added apps. Importing installs nothing by itself and does not replace an entry you changed.
 
 ## What's in the catalog
 
@@ -333,6 +342,7 @@ info <id>                                     manifest and install state
 check-updates [ids…] [--catalog] [--json]     read-only; --catalog checks everything
 install <id…>       update <id…> | --all
 rollback <id>       remove <id> [--purge]     --purge also deletes Data/<id>/
+repair <id…> | --all                          download damaged apps again; --all takes every broken one
 launch <id>         open <id>                 open = show the app's folder
 transcribe <file> [--json]                    recording to text
 identify <picture> [--ask <question> | --find <thing>] [--json]
@@ -341,7 +351,9 @@ convert <file…> --to <format> [--out <dir>]   without --to, lists the formats
 add-github <owner/repo|url> [--save] [--install] [--json]
 pin <id> | unpin <id>
 catalog list | enable <name> | disable <name>
+elsewhere [--install] [--json]                apps the drive has for its other systems but not here
 export [file]       import <file> [--install]
+clean [--json]                                delete the previous versions kept for rollback
 health [--json]                               read-only report; exit 1 on problems
 ```
 
@@ -355,6 +367,8 @@ health [--json]                               read-only report; exit 1 on proble
 | The window says the page cannot be reached | VibeKey has stopped. Open it again |
 | "Port 4490 is in use" (from source only) | `VibeKey.cmd ui --port 4500`, or set `port` in `config.json`. The downloaded program takes the next free port by itself |
 | Launching a web tool shows a different program's page | Something else is using its port (8791 Kiwix, 8792 llama.cpp, 8793 Jardin). Close it |
+| A card says "Damaged", or a program does not start | Press **Repair**. A drive pulled out during an install, or a virus scanner, can leave a program missing or empty |
+| "The drive is full" or "needs at least … of free space" | Nothing was changed. **Portable folder** shows what takes the most space and can delete rollback copies |
 | "GitHub API rate limit reached" | Run `gh auth login`, or wait an hour |
 | Thermal Printer fails with 404 | The repository is private: `gh auth login` |
 | "… is still in use" or "is the app still running?" | Close the app **and its terminal window**, then retry. Nothing was changed |

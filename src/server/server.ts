@@ -24,7 +24,7 @@ type Work = (typeof WORK)[number];
 
 export interface Job {
   id: string;
-  kind: 'install' | 'update' | 'update-all' | Work;
+  kind: 'install' | 'update' | 'repair' | 'update-all' | Work;
   target: string;
   status: 'running' | 'done' | 'error';
   progress?: Progress;
@@ -323,6 +323,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       categories: CATEGORIES,
       catalogs: engine.catalogSources,
       catalogErrors: engine.catalogErrors,
+      elsewhere: engine.elsewhere(),
       lastCheckedAt: engine.lastCheckedAt ?? null,
       // So a page opened (or reloaded) during an install can follow it.
       jobs: [...jobs.values()].filter((j) => j.status === 'running' && !(WORK as readonly string[]).includes(j.kind)),
@@ -357,7 +358,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case 'health': {
           const fresh = url.searchParams.has('fresh');
           if (fresh) engine.reload(); // pick up catalog files edited by hand since the server started
-          return send(res, 200, await engine.health({ fresh }));
+          return send(res, 200, await engine.health({ fresh, format: fresh }));
         }
         case 'voice':
           return send(res, 200, await voiceStatus(engine));
@@ -408,7 +409,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (head === 'convert') return send(res, 202, await startConversion(req, url.searchParams));
     if (head === 'picture') return send(res, 202, await startPicture(req, url.searchParams));
     if (head === 'picture-read') return readPicture(req, res, url.searchParams.get('name') ?? '');
-    const body = await readJson(req);
+    // A profile carries whole manifests.
+    const body = await readJson(req, head === 'import' ? 4 * 1024 * 1024 : undefined);
     const needId = (): string => {
       if (!arg) throw new HttpError(400, 'Missing package id');
       return arg;
@@ -418,6 +420,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         return send(res, 202, startJob('install', needId(), async (p) => (await release(needId()), [await engine.install(needId(), p)])));
       case 'update':
         return send(res, 202, startJob('update', needId(), async (p) => (await release(needId()), [await engine.update(needId(), p)])));
+      case 'repair':
+        return send(res, 202, startJob('repair', needId(), async (p) => (await release(needId()), [await engine.repair(needId(), p)])));
       case 'update-all':
         return send(res, 202, startJob('update-all', '*', async (p) => (await release('*'), engine.updateAll((_id, pr) => p(pr)))));
       case 'rollback':
@@ -427,6 +431,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         if (needId() === KIWIX && working.has('map')) throw new HttpError(409, 'A map is being downloaded. Stop it first.');
         await release(needId());
         return send(res, 200, await engine.remove(needId(), { purgeData: body.purgeData === true }));
+      case 'clean':
+        return send(res, 200, await engine.clean());
+      case 'import': {
+        const { missing, ...rest } = await engine.importProfile(body);
+        return send(res, 200, { ...rest, missing: missing.map((id) => ({ id, name: engine.requireManifest(id).name })) });
+      }
       case 'check-updates': {
         const results = await engine.checkUpdates({ catalog: body.catalog === true });
         return send(res, 200, { results, checkedAt: engine.lastCheckedAt });

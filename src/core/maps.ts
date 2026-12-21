@@ -1,9 +1,10 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { darwinFsType } from './drive.js';
 import { findByGlob, type Engine, type ProgressFn } from './engine.js';
 import { discard, isAppleDouble } from './paths.js';
 import { ended, freePort } from './proc.js';
@@ -538,31 +539,6 @@ export class Maps {
     }
     child.kill();
     throw new Error(`Kiwix did not start: ${log.trim().split('\n').slice(-3).join(' ') || 'it gave no reason'}`);
-  }
-}
-
-/** Parse the filesystem type (e.g. `msdos`, `exfat`, `apfs`) for `dir` from macOS `df -P` and `mount` output. */
-export function parseDarwinFsType(dfOut: string, mountOut: string): string | null {
-  const row = dfOut.trim().split(/\r?\n/).at(-1);
-  const m = row && /^(\S+)\s+\d+\s+\d+\s+\d+\s+\d+%\s+(.+)$/.exec(row);
-  if (!m) return null;
-  const [, dev, mountPoint] = m;
-  for (const line of mountOut.split(/\r?\n/)) {
-    if (!line.startsWith(`${dev} on ${mountPoint} (`)) continue;
-    const type = /\(([^,)]+)/.exec(line.slice(dev!.length + 4 + mountPoint!.length))?.[1];
-    if (type) return type.trim().toLowerCase();
-  }
-  return null;
-}
-
-function darwinFsType(dir: string): string | null {
-  if (process.platform !== 'darwin') return null;
-  try {
-    const dfOut = execFileSync('/bin/df', ['-P', dir], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
-    const mountOut = execFileSync('/sbin/mount', [], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
-    return parseDarwinFsType(dfOut, mountOut);
-  } catch {
-    return null;
   }
 }
 

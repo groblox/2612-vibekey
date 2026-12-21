@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { loadCatalog, saveUserManifest, type CatalogSource } from './catalog.js';
 import { loadConfig, saveConfig, type VibeKeyConfig } from './config.js';
 import { ArchiveError, archiveToTar, extractDmg, extractMsi, extractTar, extractZip, gunzipFiles, looksLikeZip, type ExtractOptions } from './extract.js';
 import { globToRegExp, hasGlob, matchAsset } from './glob.js';
+import { driveFormat, driveSpace, formatAdvice, formatName, isDiskFull } from './drive.js';
 import { GithubClient, type GhRelease } from './github.js';
 import { installerEnv, installerHome, runInstaller } from './installer.js';
 import { pinVenv, relocateVenv, type RegRunner } from './contain.js';
@@ -14,6 +16,7 @@ import {
   expandPlaceholders,
   isExternalReference,
   urlFileName,
+  validateManifest,
   type DownloadListManifest,
   type DownloadManifest,
   type GithubInstallerManifest,
@@ -24,7 +27,7 @@ import {
   type PackageManifest,
 } from './manifest.js';
 import { copyFoundModel, listFiles, modelDir, modelPlaces, presentModel, sha256File, verifiedModel } from './models.js';
-import { dirSize, ensureRoot, isAppleDouble, isInside, resolveInside, rootPaths, type RootPaths } from './paths.js';
+import { APPS_DIRS, childSizes, dirSize, discard, ensureRoot, isAppleDouble, isInside, resolveInside, rootPaths, type RootPaths } from './paths.js';
 import { git, gitAvailable, prependPath, runCommand, runScript, type ScriptRunner } from './proc.js';
 import {
   loadUpdateCache,
@@ -79,6 +82,25 @@ export interface AppHealth {
   name: string;
   ok: boolean;
   problems: HealthProblem[];
+  /** Installing it again puts everything here right. */
+  repairable?: true;
+}
+
+/** What one app, or one folder of `Data/`, takes up. */
+export interface SpaceItem {
+  id: string;
+  name: string;
+  program: number;
+  data: number;
+  /** The version kept for a rollback. */
+  previous: number;
+}
+
+/** Apps that belong here but are not installed: those a second system on this drive has, or a profile lists. */
+export interface WantedApps {
+  missing: { id: string; name: string }[];
+  /** Names of those with no build for this system, or in no catalog that is turned on. */
+  unavailable: string[];
 }
 
 export interface AppView {
@@ -93,7 +115,7 @@ export interface AppView {
 
 export interface OperationResult {
   id: string;
-  action: 'install' | 'update' | 'rollback' | 'remove' | 'noop';
+  action: 'install' | 'update' | 'repair' | 'rollback' | 'remove' | 'noop';
   version?: string;
   previousVersion?: string;
   warnings: string[];
@@ -135,7 +157,7 @@ export class Engine {
   readonly modelPlaces: string[];
   readonly arch: string;
   private readonly updatesFile: string;
-  private sizes?: Promise<{ apps: number; data: number; rollback: number; catalog: number }>;
+  private sizes?: ReturnType<Engine['measure']>;
 
   constructor(opts: EngineOptions) {
     this.env = opts.env ?? process.env;
@@ -431,10 +453,23 @@ export class Engine {
 
   /**
    * Atomically put `stage` in place as Apps/<id>, keeping the previous version in Apps/.rollback/<id>.
-   * If anything fails mid-swap, the previous version is restored.
+   * If anything fails mid-swap, the previous version is restored. A `broken` one is not worth going back to:
+   * it is thrown away, and an older version that is already kept stays.
    */
-  private async swapIn(id: string, stage: string): Promise<void> {
+  private async swapIn(id: string, stage: string, broken = false): Promise<void> {
     const appDir = this.appDir(id);
+    if (broken && fs.existsSync(appDir)) {
+      const trash = path.join(this.paths.staging, `${id}-broken-${rand()}`);
+      await this.renameRetry(appDir, trash);
+      try {
+        await this.renameRetry(stage, appDir);
+      } catch (e) {
+        await this.renameRetry(trash, appDir);
+        throw e;
+      }
+      await discard(trash);
+      return;
+    }
     const rb = path.join(this.paths.rollback, id);
     fs.mkdirSync(this.paths.rollback, { recursive: true });
     if (!fs.existsSync(appDir)) {
@@ -632,6 +667,34 @@ export class Engine {
     });
   }
 
+  /** Put back an app whose files are damaged or gone. Its data, its settings and an older version kept for a rollback stay. */
+  repair(id: string, onProgress?: ProgressFn): Promise<OperationResult> {
+    return this.withNeedsFirst(id, onProgress, async () => {
+      const m = this.requireManifest(id);
+      const dir = this.appDir(id);
+      if (!fs.existsSync(dir)) throw new Error(`"${id}" is not installed. Use \`vibekey install ${id}\`.`);
+      if (m.id !== id) throw new Error(`The folder "${id}" holds ${m.name} under another name. Rename it to "${m.id}", or delete it.`);
+      const installed = this.getInstalled(id);
+      if (m.type === 'local-app' && !installsFiles(m)) throw new Error(`${m.name} is a link to ${'url' in m.source ? 'a web page' : `the folder "${m.source.path}"`}, so VibeKey has nothing to repair.`);
+      if (hasRunningProgram(dir)) throw new Error(`${m.name} is still in use. Close it and any terminal window it opened, then try again. Nothing was changed.`);
+      if (m.type === 'github-repo' && installed?.method === 'git') return this.repairCheckout(m, installed, onProgress);
+      return this.doInstall(m, onProgress, 'repair');
+    });
+  }
+
+  /** Bring back tracked files that are missing and run setup again. Files that are there, edited or not, are not touched. */
+  private async repairCheckout(m: GithubRepoManifest, installed: InstalledInfo, progress: ProgressFn = () => undefined): Promise<OperationResult> {
+    const dir = this.appDir(m.id);
+    progress({ phase: 'extract' });
+    // Without --force it leaves every file alone that is there, and calls that a failure. What counts is what is still gone.
+    const failure = await git(['checkout-index', '--all'], dir).catch((e: Error) => e);
+    if (await git(['ls-files', '--deleted'], dir)) throw failure;
+    await this.runSetup(m, dir, progress);
+    writeInstalled(dir, { ...installed, updatedAt: new Date().toISOString(), setupChanges: m.setup?.length ? await setupFingerprints(dir, this.persistPaths(m, installed.manifest)) : {} });
+    progress({ phase: 'done' });
+    return { id: m.id, action: 'repair', version: installed.version, warnings: [], message: `Repaired ${m.name} (${installed.version})` };
+  }
+
   async update(id: string, onProgress?: ProgressFn): Promise<OperationResult> {
     const m = this.requireManifest(id);
     if (!this.getInstalled(id)) throw new Error(`"${id}" is not installed. Use \`vibekey install ${id}\`.`);
@@ -664,7 +727,7 @@ export class Engine {
       const r = await this.checkOne(m);
       if (!r.resolved) throw new Error(r.error ?? 'could not resolve latest version');
       if (!r.available) {
-        if (m.models?.some((s) => !presentModel(modelDir(this.paths, m.id, s), s))) return this.doInstall(m, onProgress, 'update'); // repair
+        if (this.appHealth(m.id).repairable) return this.doInstall(m, onProgress, 'repair');
         const msg = fromInstall ? `${m.name} is already installed and up to date (${installed.version}).` : `${m.name} is up to date (${installed.version}).`;
         return { id: m.id, action: 'noop', version: installed.version, warnings: [], message: msg };
       }
@@ -672,7 +735,7 @@ export class Engine {
     return this.doInstall(m, onProgress, 'update');
   }
 
-  private async doInstall(m: PackageManifest, onProgress: ProgressFn | undefined, action: 'install' | 'update'): Promise<OperationResult> {
+  private async doInstall(m: PackageManifest, onProgress: ProgressFn | undefined, action: 'install' | 'update' | 'repair'): Promise<OperationResult> {
     const progress = onProgress ?? (() => undefined);
     const previous = this.getInstalled(m.id);
     const stage = path.join(this.paths.staging, `${m.id}-${rand()}`);
@@ -697,17 +760,21 @@ export class Engine {
           info = await this.buildLocal(m, stage, progress);
           break;
       }
-      this.copyPersisted(previous ? this.appDir(m.id) : this.keptDir(m.id), stage, m.persist);
+      if (!previous) this.copyPersisted(this.keptDir(m.id), stage, m.persist);
+      this.copyPersisted(this.appDir(m.id), stage, m.persist); // also when VibeKey's own note in there cannot be read
       this.checkLaunchTarget(m, stage, warnings);
+      // A damaged copy goes, but not what the person or the program put in it. One with a repository in it may hold edits: keep it whole.
+      const damaged = (previous ? action === 'repair' && previous.version === info.version : true) && !fs.existsSync(path.join(this.appDir(m.id), '.git'));
+      if (damaged) carryOver(this.appDir(m.id), stage, !previous);
       await this.ensureModels(m, progress);
       info = {
         ...info,
         warnings,
-        ...(previous ? { installedAt: previous.installedAt, updatedAt: new Date().toISOString(), previousVersion: previous.version } : {}),
+        ...(previous ? { installedAt: previous.installedAt, updatedAt: new Date().toISOString(), previousVersion: damaged ? previous.previousVersion : previous.version } : {}),
       };
       writeInstalled(stage, info);
       progress({ phase: 'swap', message: 'Swapping into place' });
-      await this.swapIn(m.id, stage);
+      await this.swapIn(m.id, stage, damaged);
       fs.mkdirSync(path.join(this.paths.data, m.id), { recursive: true });
       this.rmrf(this.keptDir(m.id)); // now back in the app folder
       this.clearUpdateResult(m.id);
@@ -718,12 +785,35 @@ export class Engine {
         version: info.version,
         ...(previous ? { previousVersion: previous.version } : {}),
         warnings,
-        message: previous ? `Updated ${m.name}: ${previous.version} → ${info.version}` : `Installed ${m.name} ${info.version}`,
+        message:
+          action === 'repair'
+            ? `Repaired ${m.name} (${previous && previous.version !== info.version ? `${previous.version} → ` : ''}${info.version})`
+            : previous
+              ? `Updated ${m.name}: ${previous.version} → ${info.version}`
+              : `Installed ${m.name} ${info.version}`,
       };
+    } catch (e) {
+      if (!isDiskFull(e)) throw e;
+      throw new Error(`The drive is full, so ${m.name} was not ${previous ? 'changed' : 'installed'}. Free some space and try again. The "Portable folder" panel shows what takes the most.`);
     } finally {
       this.rmrf(stage);
       this.rmrf(dl);
     }
+  }
+
+  /**
+   * Stop a download the drive has no room for before it starts: the file and what comes out of it are there side by side.
+   * Twice the download is a floor, not an estimate: exact for a bare program, low for a compressed archive (often three or
+   * four times in all). Such an install stops part way with the "drive is full" message and changes nothing. A higher
+   * figure would turn away installs that fit.
+   */
+  private roomFor(name: string): (size?: number) => Promise<void> {
+    return async (size) => {
+      const space = size ? await driveSpace(this.paths.root) : null;
+      if (!space || space.free >= size! * 2) return;
+      const mb = (n: number): string => `${Math.ceil(n / 1e6)} MB`;
+      throw new Error(`${name} needs at least ${mb(size! * 2)} of free space while it installs, and this drive has ${mb(space.free)}. Nothing was downloaded.`);
+    };
   }
 
   /** Put every model the package needs in Data/<id>/models/: keep it, copy it from elsewhere on this computer, or download it. */
@@ -783,6 +873,7 @@ export class Engine {
     const r = await this.resolve(m);
     progress({ phase: 'download', message: r.assetName });
     const got = await this.github.download(r.assetUrl!, dl, {
+      onStart: this.roomFor(m.name),
       onProgress: (received, total) => progress({ phase: 'download', received, total: total ?? r.assetSize }),
     });
     progress({ phase: 'verify' });
@@ -908,7 +999,7 @@ export class Engine {
       commit = await git(['rev-parse', 'HEAD'], stage);
     } else {
       progress({ phase: 'download', message: `${m.repo} archive` });
-      await this.github.download(r.archiveUrl!, dl, { onProgress: (received, total) => progress({ phase: 'download', received, total }) });
+      await this.github.download(r.archiveUrl!, dl, { onStart: this.roomFor(m.name), onProgress: (received, total) => progress({ phase: 'download', received, total }) });
       progress({ phase: 'extract' });
       try {
         await extractZip(dl, stage, { stripTopLevel: true });
@@ -1172,6 +1263,8 @@ export class Engine {
           if (l && (l.kind === 'exe' || l.kind === 'static' || l.kind === 'view')) {
             const hit = findByGlob(appRoot, l.path);
             if (!hit || !(isFile(hit) || (isAppBundle(l.path) && isDirectory(hit)))) problems.push({ kind: 'launch-target', message: `launch target "${l.path}" is missing` });
+            // What a drive pulled out too early leaves behind: the name is there, the contents never arrived.
+            else if (isFile(hit) && fs.statSync(hit).size === 0) problems.push({ kind: 'launch-target', message: `launch target "${l.path}" is empty` });
           }
           problems.push(...persistProblems(appRoot, m.persist));
           for (const s of m.models ?? []) if (!presentModel(modelDir(this.paths, m.id, s), s)) problems.push({ kind: 'model', message: `${s.name} is missing or incomplete; install again to repair it` });
@@ -1180,23 +1273,87 @@ export class Engine {
     } catch (e) {
       problems.push({ kind: 'state', message: `could not be checked: ${(e as Error).message}` });
     }
-    return { id, name, ok: problems.length === 0, problems };
+    const m = this.findManifest(id);
+    const repairable = problems.length > 0 && problems.every((p) => REPAIRABLE.has(p.kind)) && m?.id === id && installsFiles(m);
+    return { id, name: name === id && m?.id === id ? m.name : name, ok: problems.length === 0, problems, ...(repairable ? { repairable } : {}) };
+  }
+
+  private async measure() {
+    const others = Object.entries(APPS_DIRS).filter(([dir]) => dir !== path.basename(this.paths.apps));
+    const [programs, previous, data, catalog, ...elsewhere] = await Promise.all([
+      childSizes(this.paths.apps),
+      childSizes(this.paths.rollback),
+      childSizes(this.paths.data),
+      dirSize(this.paths.catalog),
+      ...others.map(([dir]) => dirSize(path.join(this.paths.root, dir))),
+    ]);
+    programs.delete('.staging');
+    programs.delete('.rollback');
+    const sum = (m: Map<string, number>): number => [...m.values()].reduce((n, v) => n + v, 0);
+    return { programs, previous, data, sums: { apps: sum(programs), data: sum(data), rollback: sum(previous), catalog }, others: others.map(([, system], i) => ({ system, bytes: elsewhere[i]! })).filter((o) => o.bytes > 0) };
   }
 
   /** Disk use, remembered until something is installed or removed: counting a large kit takes a while. */
-  private diskUse(fresh: boolean) {
-    if (fresh || !this.sizes) {
-      this.sizes = (async () => {
-        const [all, rollback, staging, data, catalog] = await Promise.all([this.paths.apps, this.paths.rollback, this.paths.staging, this.paths.data, this.paths.catalog].map((d) => dirSize(d)));
-        return { apps: Math.max(0, all! - rollback! - staging!), rollback: rollback!, data: data!, catalog: catalog! };
-      })();
-    }
+  private diskUse(fresh: boolean): ReturnType<Engine['measure']> {
+    if (fresh || !this.sizes) this.sizes = this.measure();
     return this.sizes;
   }
 
+  /** What takes up the space, largest first. Data left by an app that was uninstalled counts too. */
+  private spaceItems({ programs, previous, data }: Awaited<ReturnType<Engine['measure']>>): SpaceItem[] {
+    const own: Record<string, string> = { converted: 'Converted files', maps: 'Maps of US states' };
+    return [...new Set([...programs.keys(), ...previous.keys(), ...data.keys()])]
+      .filter((id) => id && !id.startsWith('.'))
+      .map((id) => ({ id, name: own[id] ?? this.findManifest(id)?.name ?? id, program: programs.get(id) ?? 0, data: data.get(id) ?? 0, previous: previous.get(id) ?? 0 }))
+      .filter((i) => i.program + i.data + i.previous > 0)
+      .sort((x, y) => y.program + y.data + y.previous - (x.program + x.data + x.previous));
+  }
+
+  /**
+   * Delete the versions kept for a rollback, the one large thing here that nothing depends on. A copy stays when it
+   * is all there is of an app, or when it holds newer settings than the version in use.
+   */
+  async clean(): Promise<{ freed: number; removed: string[]; kept: { id: string; reason: string }[] }> {
+    const removed: string[] = [];
+    const kept: { id: string; reason: string }[] = [];
+    let freed = 0;
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(this.paths.rollback, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+    } catch {
+      /* nothing was ever updated */
+    }
+    for (const id of names) {
+      await this.withLock(id, async () => {
+        const old = path.join(this.paths.rollback, id);
+        const installed = this.getInstalled(id);
+        if (!installed) return void kept.push({ id, reason: 'there is no working version of this app beside it' });
+        const persist = new Set([...(installed.manifest.persist ?? []), ...(readInstalled(old)?.manifest.persist ?? [])]);
+        const newer = [...persist].find((rel) => newestIn(resolveInside(old, rel, 'persist')) > newestIn(resolveInside(this.appDir(id), rel, 'persist')));
+        if (newer) return void kept.push({ id, reason: `it holds newer settings than the version in use (${newer})` });
+        const size = await dirSize(old);
+        const trash = path.join(this.paths.staging, `${id}-previous-${rand()}`);
+        fs.mkdirSync(this.paths.staging, { recursive: true });
+        try {
+          await this.renameRetry(old, trash);
+        } catch {
+          return void kept.push({ id, reason: 'it is in use' });
+        }
+        await discard(trash);
+        freed += size;
+        removed.push(id);
+      });
+    }
+    this.cleanStaging();
+    return { freed, removed, kept };
+  }
+
   /** Strictly read-only: no repairs, no writes, no network. */
-  async health(opts: { fresh?: boolean } = {}) {
-    const { apps, data, rollback, catalog } = await this.diskUse(opts.fresh === true);
+  async health(opts: { fresh?: boolean; format?: boolean } = {}) {
+    const [use, space, format] = await Promise.all([this.diskUse(opts.fresh === true), driveSpace(this.paths.root), opts.format ? driveFormat(this.paths.root) : null]);
+    const { apps, data, rollback, catalog } = use.sums;
+    const otherSystems = use.others.reduce((n, o) => n + o.bytes, 0);
+    const advice = formatAdvice(format, this.paths.root, this.platform, this.env);
     const appResults = this.healthFolders().map((id) => this.appHealth(id));
     const installedViews = this.listApps().filter((a) => a.installed);
     const external = installedViews.filter((a) => isExternalReference(a.installed!.manifest)).map((a) => a.manifest.id);
@@ -1231,7 +1388,11 @@ export class Engine {
       installedCount: installedViews.length,
       healthy: appResults.every((a) => a.ok),
       apps: appResults,
-      bytes: { apps, data, rollback, total: apps + data + rollback + catalog },
+      bytes: { apps, data, rollback, otherSystems, total: apps + data + rollback + catalog + otherSystems },
+      space: this.spaceItems(use),
+      otherSystems: use.others,
+      /** `format` only when asked for: finding it out starts a program of the system. */
+      drive: space && { ...space, ...(format ? { format: formatName(format) } : {}), ...(advice ? { advice } : {}) },
       portable: checks.every((c) => c.ok),
       checks,
       rate: this.github.rate,
@@ -1239,10 +1400,47 @@ export class Engine {
     };
   }
 
+  // ───────────────────────── other systems & profiles ─────────────────────────
+
+  private wanted(list: { id: string; name: string }[]): WantedApps {
+    const missing: WantedApps['missing'] = [];
+    const unavailable: string[] = [];
+    for (const { id, name } of new Map(list.map((a) => [a.id, a])).values()) {
+      if (this.getInstalled(id)) continue;
+      const m = this.catalogCache.entries.find((e) => e.id === id);
+      if (m) missing.push({ id, name: m.name });
+      else unavailable.push(name);
+    }
+    const byName = (a: string, b: string): number => a.localeCompare(b);
+    return { missing: missing.sort((a, b) => byName(a.name, b.name)), unavailable: unavailable.sort(byName) };
+  }
+
+  /** What this drive has installed for Windows or a Mac, whichever this is not, and what of that is not here. */
+  elsewhere(): WantedApps & { systems: string[] } {
+    const systems: string[] = [];
+    const found: PackageManifest[] = [];
+    for (const [dir, system] of Object.entries(APPS_DIRS)) {
+      if (dir === path.basename(this.paths.apps)) continue;
+      const base = path.join(this.paths.root, dir);
+      let names: string[];
+      try {
+        names = fs.readdirSync(base, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.')).map((d) => d.name);
+      } catch {
+        continue; // this drive has never been used there
+      }
+      const apps = names.map((n) => readInstalled(path.join(base, n))).filter((i) => i !== null);
+      if (apps.length) systems.push(system);
+      found.push(...apps.map((i) => i.manifest));
+    }
+    // Java and the like come along with the apps that need them, and not every system needs the same ones.
+    const needed = new Set(found.flatMap((m) => m.needs ?? []));
+    return { systems, ...this.wanted(found.filter((m) => !needed.has(m.id))) };
+  }
+
   exportProfile() {
     const installed = this.listApps()
       .filter((a) => a.installed)
-      .map((a) => ({ id: a.manifest.id, version: a.installed!.version, type: a.installed!.type }));
+      .map((a) => ({ id: a.manifest.id, name: a.manifest.name, version: a.installed!.version, type: a.installed!.type }));
     const userManifests: unknown[] = [];
     try {
       for (const f of fs.readdirSync(this.paths.userCatalog).filter((n) => n.endsWith('.json') && !isAppleDouble(n))) {
@@ -1264,25 +1462,33 @@ export class Engine {
   async importProfile(profile: unknown, opts: { install?: boolean; onProgress?: (id: string, p: Progress) => void } = {}) {
     const p = profile as Partial<ReturnType<Engine['exportProfile']>> | null;
     if (!p || p.format !== 'vibekey-profile' || p.version !== 1) throw new Error('Not a VibeKey profile (format "vibekey-profile" v1)');
+    const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
     const added: string[] = [];
+    const kept: string[] = [];
     const rejected: string[] = [];
-    for (const raw of p.userManifests ?? []) {
+    for (const raw of list(p.userManifests)) {
       try {
-        added.push(this.addManifest(raw).id);
+        const m = assertManifest(raw);
+        const mine = readJson(path.join(this.paths.userCatalog, `${m.id}.json`));
+        // An entry of the same name may have been edited here; a profile must not undo that.
+        if (mine !== undefined && !isDeepStrictEqual(validateManifest(mine).manifest, m)) kept.push(m.id);
+        else added.push(this.addManifest(m).id);
       } catch (e) {
         rejected.push((e as Error).message);
       }
     }
-    const pins = Array.isArray(p.config?.pinned) ? p.config.pinned.filter((x): x is string => typeof x === 'string') : [];
+    const pins = list(p.config?.pinned).filter((x): x is string => typeof x === 'string');
     const current = loadConfig(this.paths);
-    this.config = {
-      ...current,
-      pinned: [...new Set([...current.pinned, ...pins])],
-      catalogs: { ...current.catalogs, ...(p.config?.catalogs ?? {}) },
-    };
+    const catalogs = Object.fromEntries(Object.entries(p.config?.catalogs ?? {}).filter(([, on]) => typeof on === 'boolean'));
+    this.config = { ...current, pinned: [...new Set([...current.pinned, ...pins])], catalogs: { ...current.catalogs, ...catalogs } };
     saveConfig(this.paths, this.config);
     this.catalogCache = this.readCatalog();
-    const missing = (p.installed ?? []).map((i) => i.id).filter((id) => !this.getInstalled(id) && this.findManifest(id));
+    const listed = list(p.installed).flatMap((i) => {
+      const { id, name } = (i ?? {}) as { id?: unknown; name?: unknown };
+      return typeof id === 'string' ? [{ id, name: typeof name === 'string' ? name : id }] : [];
+    });
+    const wanted = this.wanted(listed);
+    const missing = wanted.missing.map((a) => a.id);
     const installedNow: string[] = [];
     const failed: string[] = [];
     if (opts.install) {
@@ -1295,7 +1501,7 @@ export class Engine {
         }
       }
     }
-    return { manifestsAdded: added, rejected, missing, installed: installedNow, failed };
+    return { manifestsAdded: added, manifestsKept: kept, rejected, missing, unavailable: wanted.unavailable, installed: installedNow, failed };
   }
 }
 
@@ -1332,6 +1538,49 @@ export function findByGlob(dir: string, pattern: string): string | null {
 /** A macOS application is a folder whose name ends in `.app`. */
 export function isAppBundle(p: string): boolean {
   return /\.app$/i.test(p);
+}
+
+/** Problems that go away when the app is installed again; a folder that moved or a path that escapes does not. */
+const REPAIRABLE = new Set<HealthProblem['kind']>(['state', 'launch-target', 'model']);
+
+/** False for a link to a web page or to a folder of the person's own, of which VibeKey holds no copy. */
+const installsFiles = (m: PackageManifest): boolean => m.type !== 'local-app' || m.mode === 'copy';
+
+/** When the newest file at or under `p` was written; 0 when there is none. */
+function newestIn(p: string): number {
+  const st = fs.statSync(p, { throwIfNoEntry: false });
+  if (!st) return 0;
+  return st.isDirectory() ? Math.max(0, ...fs.readdirSync(p).map((n) => newestIn(path.join(p, n)))) : st.mtimeMs;
+}
+
+/**
+ * Copy the files of a damaged app that its fresh copy does not have: settings and work kept beside the program. With
+ * `unknown` nobody can say which version they are from, and a stray older program must not end up next to the new one.
+ */
+function carryOver(from: string, to: string, unknown: boolean): void {
+  for (const e of fs.existsSync(from) ? fs.readdirSync(from, { withFileTypes: true }) : []) {
+    const src = path.join(from, e.name);
+    const dst = path.join(to, e.name);
+    const there = fs.statSync(dst, { throwIfNoEntry: false });
+    if (isAppleDouble(e.name)) continue;
+    if (e.isDirectory()) {
+      if (isAppBundle(e.name)) continue; // sealed by its maker; a file too many breaks the seal
+      if (!there) fs.mkdirSync(dst);
+      if (!there || there.isDirectory()) carryOver(src, dst, unknown);
+    } else if (e.isFile() && !there && !(unknown && /\.(exe|dll|com|cmd|bat|msi|jar|node|pyd|so|dylib)$/i.test(e.name))) {
+      fs.copyFileSync(src, dst);
+    }
+  }
+}
+
+/** The contents of a JSON file, or undefined when there is none; one that cannot be read counts as empty. */
+function readJson(file: string): unknown {
+  if (!fs.existsSync(file)) return undefined;
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
 }
 
 function isFile(p: string): boolean {

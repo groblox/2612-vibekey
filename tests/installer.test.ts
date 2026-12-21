@@ -170,7 +170,7 @@ describe('installing a github-installer package', () => {
     return async (_file, args, opts) => {
       seen.push({ args, env: opts.env, script: fs.readFileSync(args.at(-1)!, 'utf8') });
       if (fail) throw new Error('The install script failed with exit code 1.');
-      for (const [rel, data] of [['venv/python.exe', ''], ['cache/blob', 'x'], ['accounts/chats.db', 'mine']] as const) {
+      for (const [rel, data] of [['venv/python.exe', 'exe'], ['cache/blob', 'x'], ['accounts/chats.db', 'mine']] as const) {
         fs.mkdirSync(path.dirname(path.join(opts.cwd, rel)), { recursive: true });
         if (!fs.existsSync(path.join(opts.cwd, rel))) fs.writeFileSync(path.join(opts.cwd, rel), data);
       }
@@ -210,7 +210,7 @@ describe('installing a github-installer package', () => {
     const { engine } = setup();
     await engine.install('studio');
     const started: string[] = [];
-    const plan = await launchApp(engine, 'studio', { spawner: (file, args) => (started.push([file, ...args].join(' ')), undefined), fetchImpl: async () => new Response('ok') });
+    const plan = await launchApp(engine, 'studio', { spawner: (file, args) => (started.push([file, ...args].join(' ')), undefined), fetchImpl: async () => new Response('ok'), listPort: async () => null });
     expect(plan.description).toBe('open http://127.0.0.1:8898');
     expect(started).toHaveLength(1);
     expect(started[0]).not.toContain('python');

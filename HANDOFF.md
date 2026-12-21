@@ -39,6 +39,8 @@ npm run test:live      # must pass after any change to Catalog/starter.json
 | CI runs only for releases and by hand | #26 |
 | Maps page; phone apps recognised in Add from GitHub | #28 |
 | Maps of US states | closes #30 |
+| USB drives on a Mac: `._` files, disk images, uv; CI runs the tests on pull requests | #40, #42 |
+| Repair, disk use and free space, apps for the drive's other system, profile import; another program on an app's port is no longer taken for the app | refs #39 |
 
 ## Decisions, and why
 
@@ -129,6 +131,9 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 - The Rosetta question on an Apple silicon Mac that does not have Rosetta yet.
 - A video rendered by GPStitch.
 - A map above 4 GB, and the warning for FAT32 drives.
+- The #39 fixes on a real USB drive on a Mac. CI installed calibre, Meshtastic Web, MeshCore CLI and ripgrep-all on disk images formatted like one, but macOS made no `._` files there, so only the unit tests cover those. #39 stays open until someone tries it.
+- Repair and "Also on this drive" on a real drive moved between Windows and a Mac.
+- The busy-port check with a real catalog app. The tests ask Windows and macOS about a server of their own.
 - Anything on a Mac by a person. CI checks installation, not use.
 - Recovering files or repairing a partition.
 - Printing on paper through VibeKey's copy of the printer tool.
@@ -145,15 +150,15 @@ On the processor alone the 2B takes about 19 seconds and the 4B 28. A model made
 Roughly in order of how much they would hurt.
 
 1. **The programs are not signed**, so Windows and macOS warn on first start. Removing that needs a paid Apple Developer account and a Windows code-signing certificate.
-2. **A busy port is mistaken for the app** (`launch.ts`): if anything answers on `openUrl`, that page is opened.
+2. **A server VibeKey cannot connect to the app is called another program** (`portowner.ts`): one started by hand from outside the app's folder, or one that hands its port to a service elsewhere, such as Docker. The launch stops and gives the address to open.
 3. **Pinned downloads age silently.** Nothing reports a newer Kiwix, TestDisk, Xpdf, LibreOffice, sherpa-onnx or Picture ID's llama.cpp, or a newer Node.js for the product (`scripts/package.mjs`).
 4. The macOS TestDisk and PhotoRec builds are Intel only and will stop working if Rosetta goes away.
 5. `package.json` says MIT but there is no `LICENSE` file, and the repository is now public.
-6. ripgrep-all writes a config file and a cache to the user's Library folder on a Mac (#37).
+6. **Health looks at the program that is started, not at every file.** A missing library is not noticed; Repair puts it back all the same.
 
 ## Possible next steps
 
-- Keep ripgrep-all inside the portable folder (#37).
+- Record the files and sizes of each install, so that health can find any missing one.
 - Next release: raise the version in `package.json` and push a tag such as `v1.4.0`. CI builds and tests both programs and attaches them to a GitHub release. To release by hand without starting a run, put `[skip ci]` in the message of the commit that gets the tag.
 - Countries from Geofabrik too, for their better search and to make Kiwix unnecessary for maps: it has the same files for other countries. Letters other than Latin would have to be added to `ui/vendor/fonts/`.
 - Searching for a house number: the map files have the numbers without their street.
@@ -164,8 +169,8 @@ Roughly in order of how much they would hurt.
 
 ## Working on it
 
-- Branch, run `npm run check`, and open a pull request that says `Closes #<issue>`. CI does not start by itself: see the next point.
-- **CI has to stay free.** It is while the repository is public. While it was private, about 130 jobs on pull requests used up a month's allowance in December 2026, and GitHub then refused every job. Start one by hand for what needs a Mac, for example `gh workflow run ci.yml --ref <branch> -f what=installs -f os=macos-latest -f apps=picture-id`.
+- Branch, run `npm run check`, and open a pull request that says `Closes #<issue>`. CI runs the tests on Windows and macOS for each pull request.
+- **CI has to stay free.** It is while the repository is public. While it was private, about 130 jobs on pull requests used up a month's allowance in December 2026, and GitHub then refused every job. Start one by hand for real installs on a Mac, for example `gh workflow run ci.yml --ref <branch> -f what=installs -f os=macos-latest -f apps=picture-id`.
 - The default tests never touch the network. Keep it that way.
 - Test real installs in a throwaway root (`--root` or `new Engine({ root })`), not in your working copy.
 - After launching things in a test, close the terminal windows too, or the folder cannot be deleted.
